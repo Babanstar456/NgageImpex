@@ -172,7 +172,7 @@
         <div class="pc-top" style="--c:var(--${dv.color || 's1'})"><span class="pc-div">${esc(p.division)}</span><span class="subtle">${esc(p.sku)}</span></div>
         <div class="card-b"><h3 style="margin:2px 0 4px;font-size:15px">${esc(p.name)}</h3><div class="subtle">${esc(p.subcategory || p.line)}${p.principal ? ` · ${esc(partner(p.principal).name)}` : ''}</div>
           <div class="pc-price">${p.listPrice != null ? `${inrFull(p.listPrice)}<small> / ${esc(p.unit)}</small>` : '<span class="subtle">Price on request</span>'}</div>
-          <div class="pc-stats"><span title="Open pipeline">${ic('chart', 'sm')}${inr(st.pipe)}</span><span title="Warranty">${ic('shield', 'sm')}${p.warrantyMonths ? p.warrantyMonths + ' mo' : '—'}</span>${isStaff() ? `<span title="Inbound">${ic('nav', 'sm')}${st.inbound || 0}</span>` : ''}</div></div></article>`;
+          <div class="pc-stats">${isStaff() ? `<span title="Open pipeline">${ic('chart', 'sm')}${inr(st.pipe)}</span>` : ''}<span title="Warranty">${ic('shield', 'sm')}${p.warrantyMonths ? p.warrantyMonths + ' mo' : '—'}</span>${isStaff() ? `<span title="Inbound">${ic('nav', 'sm')}${st.inbound || 0}</span>` : ''}</div></div></article>`;
     }).join('') || empty('No products match');
   }
   const isStaff = () => S.role !== 'Customer';

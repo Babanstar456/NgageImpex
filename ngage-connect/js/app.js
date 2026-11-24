@@ -108,7 +108,7 @@
     return e.id ? e : { id: u.empId || null, name: u.name || '—', designation: u.title || S.role, initials: '?', area: u.area };
   };
   const isStaff = () => S.role !== 'Customer';
-  const isMgr = () => isMgr() || S.role === 'Admin';
+  const isMgr = () => S.role === 'Manager' || S.role === 'Admin';
   const NONE = { read: 'none', create: false, edit: 'none', delete: false };
   const perm = (o) => (AUTH.perms && AUTH.perms[o]) || NONE;
   const canRead = (o) => perm(o).read !== 'none';

@@ -83,13 +83,12 @@ async function destroySession(db, req) {
 }
 
 /* ---------------- brute-force protection ---------------- */
-const attempts = new Map(); // ip → [timestamps]
-function rateLimited(ip) {
-  const now = Date.now(), win = 15 * 60e3;
-  const list = (attempts.get(ip) || []).filter((t) => now - t < win);
-  list.push(now); attempts.set(ip, list);
-  return list.length > 20;
-}
+// Only FAILED attempts count, so a shared office IP isn't blocked by colleagues signing in normally
+const failures = new Map(); // ip → [timestamps]
+const WINDOW = 15 * 60e3, MAX_IP_FAILURES = 20;
+function recent(ip) { const now = Date.now(); const l = (failures.get(ip) || []).filter((t) => now - t < WINDOW); failures.set(ip, l); return l; }
+const rateLimited = (ip) => recent(ip).length >= MAX_IP_FAILURES;
+const noteFailure = (ip) => recent(ip).push(Date.now());
 
 async function login(db, req, email, password) {
   const ip = req.socket.remoteAddress;
@@ -102,7 +101,7 @@ async function login(db, req, email, password) {
 
   const users = db.collection('users');
   const user = await users.findOne({ email: email.trim().toLowerCase() });
-  if (!user) { verifyPassword(password, DUMMY_HASH); await record(null, 'Unknown user'); return { error: 'Incorrect email or password.', status: 401 }; }
+  if (!user) { verifyPassword(password, DUMMY_HASH); noteFailure(ip); await record(null, 'Unknown user'); return { error: 'Incorrect email or password.', status: 401 }; }
   if (!user.active) { await record(user, 'Deactivated'); return { error: 'This account is deactivated. Contact your administrator.', status: 403 }; }
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     await record(user, 'Locked');
@@ -110,6 +109,7 @@ async function login(db, req, email, password) {
     return { error: `Account locked after too many failed attempts. Try again in ${mins} min or ask an administrator to unlock it.`, status: 423 };
   }
   if (!verifyPassword(password, user.passwordHash)) {
+    noteFailure(ip);
     const failed = (user.failedAttempts || 0) + 1;
     const lock = failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60e3) : null;
     await users.updateOne({ _id: user._id }, { $set: { failedAttempts: lock ? 0 : failed, lockedUntil: lock } });
