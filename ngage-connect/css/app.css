@@ -444,3 +444,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .path button.step { color: inherit; }
 .path button.step:not(.cur):not(.done):hover { background: var(--border); }
 .kcard:hover { border-color: var(--brand); }
+.sync-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-left: 4px; background: var(--ink-3); }
+.sync-dot.ok { background: #13865d; box-shadow: 0 0 0 3px var(--good-bg); }
+.sync-dot.error { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+.sync-dot.offline { background: #d08a00; }

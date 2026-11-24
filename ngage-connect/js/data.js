@@ -31,17 +31,54 @@
 
   const PRODUCT_LINES = [
     'Water Dispensers', 'Electric Vehicles', 'Refractory Products', 'Graphite Electrodes',
-    'Wire Mesh Machinery', 'Aviation GSE', 'Steel',
+    'Wire Mesh Machinery', 'Aviation GSE', 'Steel', 'Business Services',
   ];
+  /* Business divisions — mirrors ngageimpex.com product & service menus */
+  const DIVISIONS = [
+    { id: 'CS', name: 'Consumables & Spares', lines: ['Refractory Products', 'Graphite Electrodes'], color: 's1', desc: 'Refractories and graphite electrodes for steel plants and furnaces' },
+    { id: 'CG', name: 'Consumer Goods', lines: ['Water Dispensers'], color: 's3', desc: 'Drinking water solutions' },
+    { id: 'EV', name: 'Electric Vehicles', lines: ['Electric Vehicles'], color: 's6', desc: 'E-rickshaws and e-loaders through the dealer network' },
+    { id: 'MC', name: 'Machineries', lines: ['Aviation GSE', 'Wire Mesh Machinery'], color: 's7', desc: 'Aviation ground support equipment; mesh equipment for iron & coal mining' },
+    { id: 'ST', name: 'Steel', lines: ['Steel'], color: 's4', desc: 'Steel trading' },
+    { id: 'SV', name: 'Services', lines: ['Business Services'], color: 's2', desc: 'HR solutions, strategic partnership, market entry support' },
+  ];
+  const divisionOf = (line) => (DIVISIONS.find((d) => d.lines.includes(line)) || DIVISIONS[0]).name;
+  const P = (sku, name, line, sub, warrantyMonths, listPrice, unit, principal) => ({ sku, name, line, division: divisionOf(line), subcategory: sub, warrantyMonths, listPrice, unit, principal: principal || null, active: true });
   const PRODUCTS = [
-    { sku: 'WD-PURE-300', name: 'PureFlow Hot & Cold Dispenser', line: 'Water Dispensers', warrantyMonths: 24 },
-    { sku: 'WD-RO-50', name: 'AquaRO 50 LPH Commercial Dispenser', line: 'Water Dispensers', warrantyMonths: 12 },
-    { sku: 'EV-ER-LI', name: 'E-Rickshaw Li-ion (Passenger)', line: 'Electric Vehicles', warrantyMonths: 36 },
-    { sku: 'EV-LD-500', name: 'E-Loader 500 kg', line: 'Electric Vehicles', warrantyMonths: 24 },
-    { sku: 'RF-MGC-12', name: 'Mag-Carbon Bricks (Ladle Lining)', line: 'Refractory Products', warrantyMonths: 6 },
-    { sku: 'GE-UHP-450', name: 'UHP Graphite Electrode 450 mm', line: 'Graphite Electrodes', warrantyMonths: 6 },
-    { sku: 'MM-WWS-2K', name: 'Wedge Wire Screen Welder', line: 'Wire Mesh Machinery', warrantyMonths: 18 },
-    { sku: 'GSE-BTL-80', name: 'Baggage Tractor BTL-80', line: 'Aviation GSE', warrantyMonths: 24 },
+    P('WD-PURE-300', 'PureFlow Hot & Cold Dispenser', 'Water Dispensers', 'Drinking Water Solutions', 24, 14500, 'unit'),
+    P('WD-RO-50', 'AquaRO 50 LPH Commercial Dispenser', 'Water Dispensers', 'Drinking Water Solutions', 12, 62000, 'unit'),
+    P('EV-ER-LI', 'E-Rickshaw Li-ion (Passenger)', 'Electric Vehicles', 'Passenger EV', 36, 165000, 'unit'),
+    P('EV-LD-500', 'E-Loader 500 kg', 'Electric Vehicles', 'Cargo EV', 24, 195000, 'unit'),
+    P('RF-MGC-12', 'Mag-Carbon Bricks (Ladle Lining)', 'Refractory Products', 'Refractory', 6, 68000, 'tonne', 'P01'),
+    P('GE-UHP-450', 'UHP Graphite Electrode 450 mm', 'Graphite Electrodes', 'Graphite Electrode', 6, 310000, 'tonne'),
+    P('MM-WWS-2K', 'Wire Mesh Filter Welding Machine', 'Wire Mesh Machinery', 'Mesh Equipments', 18, 2850000, 'unit', 'P02'),
+    P('GSE-BTL-80', 'Baggage Tractor BTL-80', 'Aviation GSE', 'Cargo Handling Equipments', 24, 2400000, 'unit'),
+    P('RF-HAB-70', 'High-Alumina Bricks 70%', 'Refractory Products', 'Refractory', 6, 52000, 'tonne', 'P01'),
+    P('RF-CAST-LC', 'Low-Cement Castable', 'Refractory Products', 'Refractory', 6, 38000, 'tonne', 'P01'),
+    P('GE-HP-350', 'HP Graphite Electrode 350 mm', 'Graphite Electrodes', 'Graphite Electrode', 6, 240000, 'tonne'),
+    P('MM-WWS-PNL', 'Wedge Wire Screen Panel', 'Wire Mesh Machinery', 'Wedge Wire Screen / Panel', 12, 185000, 'panel', 'P02'),
+    P('MM-SB-1200', 'Sieve Bend 1200 mm', 'Wire Mesh Machinery', 'Sieve Bend', 12, 420000, 'unit', 'P02'),
+    P('MM-BSK-CF', 'Screen Basket (Centrifuge)', 'Wire Mesh Machinery', 'Screen Basket', 12, 310000, 'unit', 'P02'),
+    P('MM-WRM-ST', 'Wire Straightening & Cutting Machine', 'Wire Mesh Machinery', 'Wire Related Machines', 18, 1650000, 'unit'),
+    P('GSE-PS-STP', 'Passenger Boarding Steps (Towable)', 'Aviation GSE', 'Passenger Service Equipments', 24, 1850000, 'unit', 'P03'),
+    P('GSE-CL-7T', 'Container / Pallet Loader 7T', 'Aviation GSE', 'Cargo Handling Equipments', 24, 6500000, 'unit', 'P03'),
+    P('GSE-GPU-90', 'Ground Power Unit 90 kVA', 'Aviation GSE', 'Aircraft Service Equipments', 24, 3200000, 'unit', 'P03'),
+    P('ST-TMT-500', 'TMT Bars Fe-500D', 'Steel', 'Long products', 0, 58000, 'tonne'),
+    P('ST-HRC-2', 'HR Coils 2 mm', 'Steel', 'Flat products', 0, 54000, 'tonne'),
+    P('SV-HR-RCT', 'Human Resource Solutions', 'Business Services', 'Human Resource Solutions', 0, 150000, 'engagement'),
+    P('SV-MKT-RA', 'Market Survey & Entry Risk Assessment', 'Business Services', 'Strategic Partnership', 0, 350000, 'engagement'),
+    P('SV-SETUP', 'Business / Production Entity Setup', 'Business Services', 'Strategic Partnership', 0, 600000, 'engagement'),
+  ];
+
+  /* Principal partners named on ngageimpex.com/partners-locations */
+  const PARTNERS = [
+    { id: 'P01', name: 'Hongyuan Refractory', country: 'China', category: 'Refractory manufacturer', relationship: 'Principal supplier', division: 'Consumables & Spares', since: 2016, status: 'Active', contact: 'Export desk', email: 'export@partner-p01.example' },
+    { id: 'P02', name: 'China Coal No. 3 Construction Corporation (Group) Ltd.', country: 'China', category: 'Mining & construction', relationship: 'Strategic partner', division: 'Machineries', since: 2017, status: 'Active', contact: 'International business', email: 'intl@partner-p02.example' },
+    { id: 'P03', name: 'Techking China', country: 'China', category: 'Industrial equipment', relationship: 'Strategic partner', division: 'Machineries', since: 2018, status: 'Active', contact: 'Overseas sales', email: 'sales@partner-p03.example' },
+  ];
+  const OFFICES = [
+    { id: 'HK', name: 'Head Office — Ngage International Ltd', address: 'Unit 1109, 11F Dominion Centre, 43-59 Queen’s Road East, Wanchai, Hong Kong', email: 'sales@ngageint.com', currency: 'HKD' },
+    { id: 'KOL', name: 'Branch Office — Ngage Impex Pvt Ltd', address: 'G-6 Tagore Park, Kolkata 700039, India', email: 'sales@ngageimpex.com', currency: 'INR' },
   ];
 
   // ---- People ------------------------------------------------------------
@@ -58,6 +95,7 @@
     { id: 'E110', name: 'Sneha Agarwal', role: 'Employee', designation: 'Accounts Executive', area: 'KOL', field: false },
     { id: 'E111', name: 'Ritika Chatterjee', role: 'Employee', designation: 'Customer Support Executive', area: 'KOL', field: false },
     { id: 'E112', name: 'Arindam Ghosh', role: 'Employee', designation: 'Service Engineer', area: 'ASN', field: true },
+    { id: 'E100', name: 'Kunal Mehta', role: 'Admin', designation: 'IT & Systems Administrator', area: 'KOL', field: false },
   ];
   const DEVICES = ['Samsung Galaxy A35', 'Redmi Note 13', 'Vivo T3', 'OnePlus Nord CE4', 'iPhone 14', 'Realme 12 Pro'];
   const FIELD_STATUS = ['On visit', 'Travelling', 'Travelling', 'On visit', 'Idle', 'Travelling', 'On visit', 'Offline'];
@@ -254,7 +292,7 @@
           purpose: pick(PURPOSES),
           outcome: status === 'Completed' ? pick(['Order ₹' + between(40, 900) + 'K', 'Stock OK', 'Payment collected', 'Demo done — hot lead', 'Follow-up next week', 'Display updated']) : '',
           gps: status === 'Completed' || status === 'In progress' ? (rnd() < 0.92 ? 'Verified' : 'Out of geofence') : '—',
-          distance: between(8, 95), photo: rnd() < 0.8,
+          distance: between(8, 95), photo: rnd() < 0.8, status,
         });
       }
     }
@@ -347,6 +385,40 @@
     { t: '01:12:19', user: 'system', action: 'Mock-location app detected on device of Imran Ali', ip: 'mobile', level: 'warn' },
   ];
 
+  // ---- Quotes (CPQ) ------------------------------------------------------------------
+  const QUOTE_STATUS = ['Draft', 'Pending Approval', 'Approved', 'Sent', 'Accepted', 'Rejected'];
+  const QUOTES = [];
+  OPPS.filter((o) => !o.stage.startsWith('Prospecting')).slice(0, 14).forEach((o, i) => {
+    const c = CUSTOMERS.find((x) => x.id === o.customerId);
+    const main = PRODUCTS.find((p) => p.sku === o.product) || PRODUCTS[0];
+    const extra = PRODUCTS.filter((p) => p.division === main.division && p.sku !== main.sku)[0];
+    const items = [{ sku: main.sku, qty: c.type === 'Retail' ? between(1, 2) : between(2, 20), price: main.listPrice }];
+    if (extra && i % 2) items.push({ sku: extra.sku, qty: between(1, 6), price: extra.listPrice });
+    const discountPct = [0, 3, 5, 7.5, 12, 4][i % 6];
+    const status = o.stage === 'Closed Won' ? 'Accepted' : o.stage === 'Closed Lost' ? 'Rejected' : discountPct > 10 ? 'Pending Approval' : QUOTE_STATUS[[0, 2, 3, 2][i % 4]];
+    QUOTES.push({ id: 'Q-' + (26101 + i), opportunityId: o.id, customerId: c.id, owner: o.owner, items, discountPct, gstPct: 18, currency: 'INR', validUntil: daysAhead(between(5, 30)), created: daysAgo(between(1, 25)), status, margin: between(9, 24), notes: 'Prices ex-works Kolkata. Delivery 4–6 weeks from PO. Payment: 30% advance, balance against delivery.' });
+  });
+
+  // ---- Import shipments (partner → Kolkata / Haldia) ---------------------------------------
+  const SHIP_STAGES = ['PO Placed', 'In Production', 'Shipped', 'At Port', 'Customs Cleared', 'Delivered'];
+  const SHIPMENTS = [];
+  const imported = PRODUCTS.filter((p) => !['Business Services', 'Steel'].includes(p.line));
+  for (let i = 0; i < 12; i++) {
+    const p = imported[(i * 5) % imported.length];
+    const stageIdx = [0, 1, 2, 2, 3, 3, 4, 5, 5, 2, 1, 4][i];
+    const etd = daysAgo(stageIdx >= 2 ? between(10, 30) : -between(5, 25));
+    const eta = daysAgo(stageIdx >= 3 ? between(0, 8) : -between(3, 18));
+    const forCust = pick(CUSTOMERS.filter((c) => c.type === 'Business'));
+    SHIPMENTS.push({
+      id: 'SH-' + (5401 + i), partnerId: p.principal || pick(['P01', 'P02', 'P03']), sku: p.sku, qty: p.unit === 'tonne' ? between(20, 120) : between(4, 40), unit: p.unit,
+      origin: pick(['Shanghai, CN', 'Tianjin, CN', 'Qingdao, CN', 'Hong Kong, HK']), port: pick(['Kolkata Port (KoPT)', 'Haldia Dock Complex']),
+      vessel: pick(['MSC Aurora', 'COSCO Pearl', 'Wan Hai 315', 'ONE Harmony', 'Evergreen Ever Lucid']), container: pick(['TGHU', 'MSCU', 'CSNU', 'WHLU']) + between(1000000, 9999999),
+      bl: 'BL' + between(10000000, 99999999), incoterm: pick(['FOB', 'CIF', 'CFR']), stage: SHIP_STAGES[stageIdx], etd, eta,
+      valueUSD: between(18, 420) * 1000, dutyINR: between(2, 60) * 100000, forCustomer: forCust.id, owner: 'E101',
+      history: SHIP_STAGES.slice(0, stageIdx + 1).map((st, k) => ({ stage: st, at: daysAgo(40 - k * 7) })),
+    });
+  }
+
   // ---- Movement trails for live tracking --------------------------------------------
   const TRAILS = {};
   EMPLOYEES.filter((e) => e.field).forEach((e) => {
@@ -357,6 +429,7 @@
   });
 
   window.NG = {
+    DIVISIONS, PARTNERS, OFFICES, QUOTES, QUOTE_STATUS, SHIPMENTS, SHIP_STAGES,
     TODAY, iso, daysAgo, AREAS, PRODUCT_LINES, PRODUCTS, EMPLOYEES, DEALERS, CUSTOMERS, PORTAL_CUSTOMER, REGISTERED,
     OPP_STAGES, PROB, OPPS, OUTCOMES, CLAIM_STATUS, CLAIMS, VISITS, ATTENDANCE, ACTIVITIES, ACT_TYPES, CSAT, AUDIT, TRAILS, PURPOSES,
     ISSUES,

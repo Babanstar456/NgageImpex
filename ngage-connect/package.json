@@ -1,0 +1,16 @@
+{
+  "name": "ngage-connect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ngage Impex CRM, field-force, warranty and CSAT platform",
+  "main": "server/server.js",
+  "scripts": {
+    "db:init": "node server/db/init.js",
+    "db:reset": "node server/db/init.js --reset",
+    "start": "node server/server.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "mongodb": "6.10.0"
+  }
+}

@@ -103,7 +103,51 @@
   /* ---------------- Persistence (browser storage; replaced by the API in production) ---------------- */
   const DATA_KEY = 'ngc.data.v1';
   const PERSIST = ['CUSTOMERS', 'DEALERS', 'OPPS', 'OUTCOMES', 'CLAIMS', 'VISITS', 'ATTENDANCE', 'ACTIVITIES', 'REGISTERED'];
+  /* ---- MongoDB API sync (used when served by `npm start`) ---- */
+  const API = { on: false, snap: {}, queue: Promise.resolve(), state: 'offline', health: null };
+  const SYNC_KEYS = { CUSTOMERS: (x) => x.id, DEALERS: (x) => x.id, EMPLOYEES: (x) => x.id, OPPS: (x) => x.id, OUTCOMES: (x) => x.id, CLAIMS: (x) => x.id, VISITS: (x) => x.id, ATTENDANCE: (x) => `${x.empId}|${x.date}`, ACTIVITIES: (x) => x.id, REGISTERED: (x) => x.id, CSAT_RESPONSES: (x) => x.id };
+  const coll = (k) => (k === 'CSAT_RESPONSES' ? D.CSAT.responses : D[k]);
+  function snapshot() { for (const k in SYNC_KEYS) API.snap[k] = new Map(coll(k).map((x) => [SYNC_KEYS[k](x), JSON.stringify(x)])); }
+  async function connectApi() {
+    if (!/^https?:$/.test(location.protocol)) return false;
+    try {
+      const r = await fetch('/api/bootstrap', { cache: 'no-store' });
+      if (!r.ok) return false;
+      const data = await r.json();
+      for (const k of [...Object.keys(SYNC_KEYS), 'AREAS', 'PRODUCTS']) if (Array.isArray(data[k]) && data[k].length) coll(k).splice(0, coll(k).length, ...data[k]);
+      if (data.TRAILS) Object.assign(D.TRAILS, data.TRAILS);
+      if (Array.isArray(data.AUDIT)) D.AUDIT.splice(0, D.AUDIT.length, ...data.AUDIT);
+      if (data.CSAT_SUMMARY) { const { responses, ...rest } = data.CSAT_SUMMARY; Object.assign(D.CSAT, rest); }
+      D.PORTAL_CUSTOMER = D.CUSTOMERS.find((c) => c.id === D.PORTAL_CUSTOMER.id) || D.PORTAL_CUSTOMER;
+      API.on = true; API.state = 'ok'; snapshot();
+      return true;
+    } catch (e) { return false; }
+  }
+  async function syncNow(who) {
+    const upserts = {}, deletes = {}; let n = 0;
+    for (const k in SYNC_KEYS) {
+      const seen = new Set();
+      for (const x of coll(k)) {
+        const id = SYNC_KEYS[k](x); seen.add(id);
+        if (API.snap[k].get(id) !== JSON.stringify(x)) { (upserts[k] = upserts[k] || []).push(x); n++; }
+      }
+      for (const id of API.snap[k].keys()) if (!seen.has(id)) { (deletes[k] = deletes[k] || []).push(id); n++; }
+    }
+    if (!n) return;
+    try {
+      const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User': who.name, 'X-Role': who.role }, body: JSON.stringify({ upserts, deletes }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      snapshot(); API.state = 'ok';
+      if (j.audit) D.AUDIT.unshift(j.audit);
+    } catch (e) {
+      API.state = 'error';
+      toast(`⚠ Not saved to database — ${esc(e.message)}`);
+    }
+    const dot = $('#syncDot'); if (dot) dot.className = 'sync-dot ' + API.state;
+  }
   function persist() {
+    if (API.on) { const who = { name: me().name, role: S.role }; API.queue = API.queue.then(() => syncNow(who)); return; }
     try { localStorage.setItem(DATA_KEY, JSON.stringify({ ...Object.fromEntries(PERSIST.map((k) => [k, D[k]])), CSAT_R: D.CSAT.responses, savedAt: Date.now() })); } catch (e) { /* storage unavailable */ }
   }
   (function restore() {
@@ -153,7 +197,7 @@
     $('#roleSelect').value = S.role;
     $('#meAvatar').outerHTML = `<span id="meAvatar" title="${esc(u.name)}">${avatar(u.name)}</span>`;
     const mods = MODULES.filter((m) => m.roles.includes(S.role));
-    $('#navTabs').innerHTML = `<div class="app-name">${ic('grid')} ${S.role === 'Customer' ? 'Customer Portal' : 'Ngage Connect'}</div>` +
+    $('#navTabs').innerHTML = `<div class="app-name">${ic('grid')} ${S.role === 'Customer' ? 'Customer Portal' : 'Ngage Connect'}<span id="syncDot" class="sync-dot ${API.on ? API.state : 'offline'}" title="${API.on ? 'Connected to MongoDB — changes save automatically' : 'Offline demo mode — data saved in this browser only'}"></span></div>` +
       mods.map((m) => `<a class="nav-tab" href="#/${m.id}" data-tab="${m.id}">${ic(m.icon)}${esc(label(m))}</a>`).join('');
     $('#bottomNav').innerHTML = BOTTOM[S.role].map((id) => {
       if (id === 'FAB') { const f = FAB[S.role]; return `<button class="bn" data-act="${f.act}" aria-label="${f.label}"><span class="bn-fab">${ic(f.icon)}</span></button>`; }
@@ -827,6 +871,32 @@
   }
 
   /* ---------- DATABASE & SECURITY ---------- */
+  const fmtBytes = (b) => (b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : (b / 1e3).toFixed(0) + ' KB');
+  function dbCardHtml() {
+    const h = API.health;
+    if (!API.on) return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">${chip('Offline demo mode', 'warn')}<span class="muted">Data is stored in this browser only</span></div>
+      <p class="muted" style="margin:0 0 10px">To connect MongoDB, run these in the <b>ngage-connect</b> folder, then open <b>http://localhost:8080</b>:</p>
+      <div class="code">npm install &amp;&amp; npm run db:init &amp;&amp; npm start</div>`;
+    if (!h) return `<div class="empty"><span class="spin"></span> Checking MongoDB…</div>`;
+    if (!h.ok) return `${chip('Disconnected', 'bad')} <span class="muted">${esc(h.error || '')}</span>`;
+    const c = h.collections || {};
+    return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">${chip('Connected')}<span class="muted">MongoDB ${esc(h.version)} · database <b>${esc(h.database)}</b>${h.tls ? ' · TLS' : ''}</span></div>
+      <div class="code" title="Credentials are never sent to the browser">${esc(h.uri)}</div>
+      <div class="stat-row" style="margin-top:14px">
+        <div><div class="k">Latency</div><div class="v" id="dbLat">${h.latencyMs} ms</div></div>
+        <div><div class="k">Data size</div><div class="v">${fmtBytes(h.dataSize)}</div></div>
+        <div><div class="k">Indexes</div><div class="v">${h.indexes}</div></div>
+        <div><div class="k">Documents</div><div class="v">${Object.values(c).reduce((a, b) => a + b, 0).toLocaleString('en-IN')}</div></div>
+      </div>
+      <h4 style="margin:16px 0 8px">Collections</h4>
+      <div class="list" style="margin:0 -16px">${Object.entries(c).map(([n, v]) => `<div class="li" style="padding:7px 16px"><span class="grow" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">${esc(n)}</span><span class="num">${v.toLocaleString('en-IN')}</span></div>`).join('')}</div>`;
+  }
+  async function loadHealth() {
+    try { const r = await fetch('/api/health', { cache: 'no-store' }); API.health = await r.json(); if (!r.ok) API.health = { ok: false, error: API.health.error }; }
+    catch (e) { API.health = { ok: false, error: e.message }; }
+    const el = $('#dbCard'); if (el) el.innerHTML = dbCardHtml();
+    return API.health;
+  }
   PAGES.admin = () => {
     const perms = [
       ['Customers & CRM', 'Full', 'Own', 'View', 'Self'], ['Outcome records', 'Full', 'Own', 'View', '—'], ['Warranty claims', 'Full', 'View', 'Full', 'Own'],
@@ -836,30 +906,24 @@
     const pTone = (v) => (v === 'Full' ? 'good' : v === '—' ? '' : 'info');
     const security = [
       ['TLS 1.3 encryption in transit', 'All API, app and DB traffic; HSTS enabled', 1], ['AES-256 encryption at rest', 'Database volumes, backups and file storage (KMS-managed keys)', 1],
-      ['Field-level encryption for PII', 'Phone, email, GSTIN, GPS history encrypted with per-tenant keys', 1], ['Role-based + row-level security', 'PostgreSQL RLS: salesmen see own accounts, customers see own records', 1],
+      ['Field-level encryption for PII', 'Phone, email, GSTIN, GPS history — MongoDB Queryable Encryption (CSFLE)', 1], ['Schema validation & role-scoped API', 'MongoDB $jsonSchema on every collection; API scopes salesmen to own accounts, customers to own records', 1],
       ['2-factor authentication', 'Enforced for Manager & Employee; OTP login for customers', 1], ['Device binding & mock-GPS detection', 'Field app bound to registered device; 1 alert today', 0],
-      ['Audit trail', 'Every read of PII and every change is logged (immutable, 3 years)', 1], ['Backups & point-in-time recovery', 'Nightly encrypted backup + 7-day PITR, tested monthly', 1],
+      ['Audit trail', 'Every change written to audit_log (TTL index keeps 3 years)', 1], ['Backups & point-in-time recovery', 'Atlas continuous backup / mongodump nightly, tested monthly', 1],
       ['Session security', '30-min idle timeout, JWT rotation, IP allow-list for admin', 1],
+      ['NoSQL-injection guard', 'API rejects $-operators and dotted keys; credentials never leave the server', 1],
     ];
     const html = `
       ${head('db', 'c', 'Administration', 'Database & security', `<button class="btn" data-act="resetData">${ic('refresh')}Reset demo data</button><button class="btn primary" data-act="testDb">${ic('db')}Test connection</button>`)}
       <div class="grid">
         ${card('Database connection', `
-          <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">${chip('Connected')}<span class="muted">PostgreSQL 16 · Primary (Mumbai, ap-south-1) + 1 read replica</span></div>
-          <div class="code" title="Credentials are stored in a secrets vault and never shown">postgresql://ngage_app:••••••••@db.ngage.internal:5432/ngage_crm?sslmode=verify-full</div>
-          <div class="stat-row" style="margin-top:14px">
-            <div><div class="k">Latency</div><div class="v" id="dbLat">18 ms</div></div>
-            <div><div class="k">Pool in use</div><div class="v">24 / 100</div></div>
-            <div><div class="k">Replica lag</div><div class="v">0.4 s</div></div>
-            <div><div class="k">Storage</div><div class="v">38.2 GB</div></div>
-          </div>
+          <div id="dbCard">${dbCardHtml()}</div>
           <h4 style="margin:16px 0 8px">Integrations</h4>
           <div class="list" style="margin:0 -16px">${[['Tally ERP (invoices, stock)', 'Synced 6 min ago'], ['WhatsApp Business API', 'Claim updates & CSAT surveys'], ['SMS gateway (OTP)', 'DLT registered'], ['Maps & geocoding', 'Live tracking, geofences']].map(([n, s]) => `<div class="li"><div class="grow"><div class="t">${n}</div><div class="s">${s}</div></div>${chip('Active')}</div>`).join('')}</div>`, { span: 's6', icon: 'db' })}
-        <section class="card s6"><div class="card-h">${ic('lock')}<h3>Security posture</h3>${chip('8 of 9 passing', 'good')}</div><div class="card-b flush">${security.map(([t, s, ok]) => `<div class="sec-item"><span class="ok ${ok ? '' : 'w'}">${ic(ok ? 'check' : 'alert', 'sm')}</span><div><b>${t}</b><div class="subtle">${s}</div></div></div>`).join('')}</div></section>
+        <section class="card s6"><div class="card-h">${ic('lock')}<h3>Security posture</h3>${chip(`${security.filter((x) => x[2]).length} of ${security.length} passing`, 'good')}</div><div class="card-b flush">${security.map(([t, s, ok]) => `<div class="sec-item"><span class="ok ${ok ? '' : 'w'}">${ic(ok ? 'check' : 'alert', 'sm')}</span><div><b>${t}</b><div class="subtle">${s}</div></div></div>`).join('')}</div></section>
         ${card('Role permissions', table([{ h: 'Module' }, { h: 'Manager' }, { h: 'Salesman' }, { h: 'Employee' }, { h: 'Customer' }], perms.map((p) => tr([{ h: 'Module' }, { h: 'Manager' }, { h: 'Salesman' }, { h: 'Employee' }, { h: 'Customer' }], [`<b>${p[0]}</b>`, ...p.slice(1).map((v) => `<span class="perm">${chip(v, pTone(v))}</span>`)])).join('')), { span: 's7', icon: 'key', flush: true })}
-        ${card('Audit log — today', `<div class="list">${D.AUDIT.map((a) => `<div class="li" style="align-items:flex-start"><span class="num subtle" style="width:60px;flex:none">${a.t.slice(0, 5)}</span><div class="grow"><div style="white-space:normal">${esc(a.action)}</div><div class="s">${esc(a.user)} · ${esc(a.ip)}</div></div>${a.level === 'warn' ? chip('Review') : ''}</div>`).join('')}</div>`, { span: 's5', icon: 'clip', flush: true })}
+        ${card('Audit log', `<div class="list">${D.AUDIT.map((a) => `<div class="li" style="align-items:flex-start"><span class="num subtle" style="width:60px;flex:none">${a.t.slice(0, 5)}</span><div class="grow"><div style="white-space:normal">${esc(a.action)}</div><div class="s">${esc(a.user)} · ${esc(a.ip)}</div></div>${a.level === 'warn' ? chip('Review') : ''}</div>`).join('')}</div>`, { span: 's5', icon: 'clip', flush: true })}
       </div>`;
-    return { html };
+    return { html, after() { if (API.on) loadHealth(); } };
   };
 
   /* ======================================================================
@@ -904,7 +968,7 @@
     launcher() {
       const mods = MODULES.filter((m) => m.roles.includes(S.role));
       modal('All apps', `<div class="launcher">${mods.map((m) => `<a href="#/${m.id}" data-act="closeModal"><span class="obj-icon ${m.tile}" style="width:36px;height:36px">${ic(m.icon)}</span><span>${esc(label(m))}<br><small>${esc(m.desc)}</small></span></a>`).join('')}</div>
-        <div style="margin-top:16px" class="subtle">Signed in as ${esc(me().name)} (${S.role}). Use the role switcher at the top to preview other roles.</div>`, '', true);
+        <div style="margin-top:16px" class="subtle">Signed in as ${esc(me().name)} (${S.role}). Use the role switcher at the top to preview other roles.<br>Data source: ${API.on ? '<b>MongoDB</b> (live, auto-saved)' : '<b>browser storage</b> (offline demo)'}</div>`, '', true);
     },
     notif() {
       const items = S.role === 'Customer'
@@ -1110,9 +1174,15 @@
       const c = cust(el.dataset.id);
       modal('Edit customer', customerForm(c), footSave(`saveCustomer" data-id="${c.id}`, 'Save changes'));
     },
-    resetData(el) {
+    async resetData(el) {
       if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.innerHTML = ic('alert') + 'Click again to confirm'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.innerHTML = ic('refresh') + 'Reset demo data'; } }, 4000); return; }
       try { localStorage.removeItem(DATA_KEY); } catch (e) { /* ignore */ }
+      if (API.on) {
+        el.disabled = true; el.innerHTML = '<span class="spin"></span>Re-seeding MongoDB…';
+        await API.queue;
+        const r = await fetch('/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+        if (!r || !r.ok) { el.disabled = false; el.innerHTML = ic('refresh') + 'Reset demo data'; return toast('Reset failed — see server log'); }
+      }
       location.hash = '#/home'; location.reload();
     },
 
@@ -1140,9 +1210,12 @@
     },
 
     /* admin */
-    testDb(el) {
+    async testDb(el) {
+      if (!API.on) return toast('Not connected — start the server with “npm start” and open http://localhost:8080');
       el.disabled = true; el.innerHTML = '<span class="spin"></span>Testing…';
-      setTimeout(() => { const ms = 12 + Math.floor(Math.random() * 14); const l = $('#dbLat'); if (l) l.textContent = ms + ' ms'; el.disabled = false; el.innerHTML = ic('refresh') + 'Test connection'; toast(`Connection OK · TLS 1.3 · ${ms} ms round-trip`); }, 900);
+      const h = await loadHealth();
+      el.disabled = false; el.innerHTML = ic('db') + 'Test connection';
+      toast(h.ok ? `MongoDB ${esc(h.version)} OK · ${h.latencyMs} ms ping` : `Connection failed — ${esc(h.error)}`);
     },
 
     /* export */
@@ -1228,6 +1301,11 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!S.theme) { applyTheme(); render(); } });
   window.addEventListener('hashchange', () => { closeModal(); render(); });
 
-  renderShell();
-  render();
+  (async function start() {
+    renderShell();
+    if (/^https?:$/.test(location.protocol)) $('#main').innerHTML = `<div class="empty"><span class="spin" style="color:var(--brand)"></span><div style="margin-top:10px">Connecting to database…</div></div>`;
+    await connectApi();
+    renderShell();
+    render();
+  })();
 })();

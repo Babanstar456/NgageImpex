@@ -32,77 +32,60 @@ The role switcher in the top bar exists only in the prototype. In production, th
 | Customer Satisfaction Score | **CSAT**: CSAT %, NPS, trend, by area and touchpoint, low-score follow-up; customer survey form |
 | Database connection, DB Secure | **DB & Security**: connection health, encryption, RBAC matrix, audit log, integrations |
 
-## 3. Recommended stack
+## 3. Stack
 
-| Layer | Choice | Why |
+| Layer | Choice | Status |
 |---|---|---|
-| Web app | React + TypeScript (Next.js), same design tokens as the prototype | Shared components for desktop and mobile web |
-| Field mobile app | React Native (Android first, iOS later) | Background GPS, offline queue, camera, device binding |
-| API | Node.js (NestJS) REST + WebSocket for live tracking | One language end to end |
-| Database | **PostgreSQL 16** + PostGIS (geofences, distance) | Relational CRM data plus spatial queries |
-| Cache / realtime | Redis (live locations, sessions, rate limits) | Location pings every 30 to 60 s |
-| Files | S3-compatible object storage (claim photos, invoices, selfies) | Signed URLs, lifecycle rules |
-| Hosting | AWS Mumbai (ap-south-1) | Data residency in India, low latency in East India |
-| Integrations | Tally ERP, WhatsApp Business API, DLT SMS gateway, Google Maps / Mapbox | Invoices, notifications, OTP, maps |
+| Web app | HTML/CSS/vanilla JS, responsive for desktop and mobile (`index.html`, `js/`, `css/`) | **Built** |
+| API server | Node.js, no framework (`server/server.js`). Serves the app plus a REST API | **Built** |
+| Database | **MongoDB Atlas** (`cluster0`), database `ngage_connect`, official `mongodb` driver 6.10 | **Built & seeded** |
+| Field mobile app | React Native (Android first). Adds background GPS, offline queue, device binding | Next phase |
+| Integrations | Tally ERP, WhatsApp Business API, DLT SMS gateway | Next phase |
 
-## 4. Core data model (PostgreSQL)
+## 4. MongoDB data model
 
-```sql
--- people & access
-users            (id, name, email, phone, role ENUM('manager','salesman','employee','customer'),
-                  area_id, designation, mfa_enabled, device_id, status, created_at)
-areas            (id, name, state, boundary GEOGRAPHY(POLYGON))
+Run `npm run db:init` to create every collection with a **`$jsonSchema` validator** (strict) and its indexes. The command then seeds sample data.
 
--- CRM
-customers        (id, name, type ENUM('business','retail'), industry, area_id, gstin_enc,
-                  contact_name, phone_enc, email_enc, owner_id → users, stage, health, since)
-opportunities    (id, customer_id, product_sku, amount, stage, probability, close_date, owner_id)
-outcomes         (id, customer_id, user_id, channel, result, value, next_action, next_date,
-                  note, visit_id NULL, created_at)
+| Collection | `_id` | Key indexes | Notes |
+|---|---|---|---|
+| `areas` | area code | `location` 2dsphere | Read-only via API |
+| `products` | SKU | | Warranty months per product. Read-only via API |
+| `employees` | `E1xx` | role, area, email (unique), `location` 2dsphere | Device info is embedded |
+| `dealers` | `D2xxx` | area, assignedTo, text(name, owner), `location` 2dsphere | Tier, GSTIN, YTD and target |
+| `customers` | `C1xxx` | owner, area, stage, text(name, contact) | Stage and health are enums |
+| `registrations` | `R-xxxx` | customerId, serial (unique) | Products a customer owns |
+| `opportunities` | `O3xxx` | owner + stage, customerId | CRM pipeline |
+| `outcomes` | `OC8xxx` | customerId + date, by + date | Result of every interaction |
+| `warranty_claims` | `WC-xxxxx` | customerId, status + sla, assignedTo, serial | `timeline[]` and `attachments[]` are embedded |
+| `visits` | `V7xxx` | empId + date, dealerId + date | Check-in/out, GPS verification, outcome |
+| `attendance` | `empId\|date` | date | In/out time in minutes from midnight |
+| `activities` | `A5xxx` | owner + status, due | In-house tasks |
+| `csat_responses` | `S9xx` | customerId, date, score | Score 1–5 and NPS 0–10 (validated) |
+| `location_trails` | empId | | GPS breadcrumbs |
+| `csat_summary` | `current` | | Monthly roll-up for charts |
+| `audit_log` | ObjectId | `at` (TTL, 3 years) | Written by the server on every change |
 
--- dealers & field force
-dealers          (id, name, owner_name, area_id, product_line, tier, phone_enc, gstin_enc,
-                  location GEOGRAPHY(POINT), geofence_m DEFAULT 100, assigned_rep_id, ytd, target)
-visits           (id, user_id, dealer_id, planned_at, check_in_at, check_out_at,
-                  check_in_point GEOGRAPHY(POINT), distance_m, gps_verified BOOL,
-                  purpose, outcome, photo_url, status)
-location_pings   (user_id, ts, point GEOGRAPHY(POINT), accuracy_m, speed_kmh, battery,
-                  network, is_mock BOOL)          -- partitioned by day, 90-day retention
-attendance       (id, user_id, date, in_at, out_at, in_point, out_point, mode, selfie_url, status)
-activities       (id, title, type, owner_id, due_at, priority, status)
-
--- products & service
-products         (sku, name, line, warranty_months)
-registrations    (id, customer_id, sku, serial, purchased_on, dealer_id, invoice_url)
-warranty_claims  (id, registration_id, customer_id, issue, description, priority, status,
-                  assigned_to, technician_id, sla_due_at, raised_at)
-claim_events     (id, claim_id, status, by_user, note, at)
-
--- satisfaction
-csat_responses   (id, customer_id, touchpoint, score 1-5, nps 0-10, comment, channel, claim_id, at)
-
--- security
-audit_log        (id, ts, user_id, action, entity, entity_id, ip, user_agent)   -- append-only
-```
+**How saving works:** the app loads everything from `GET /api/bootstrap`. After each action, it sends only the documents that changed to `POST /api/sync`. The server bulk-upserts them and writes an `audit_log` entry. If the server can't be reached, the app keeps working with browser storage.
 
 ## 5. Database security ("DB Secure")
 
-1. **Encryption.** TLS 1.3 everywhere (`sslmode=verify-full`). AES-256 at rest on volumes and backups. Phone, email, GSTIN and GPS history are encrypted at field level with KMS-managed keys.
-2. **Least privilege.** The app connects as `ngage_app`, which has DML rights only. Migrations run as a separate role. Nobody gets direct production access without break-glass approval.
-3. **Row-level security.** PostgreSQL RLS policies enforce the following:
-   - Salesmen see only their own customers, dealers and visits.
-   - Customers see only their own registrations, claims and feedback.
-   - Managers can be scoped by area.
-4. **Secrets.** Credentials live in AWS Secrets Manager with 90-day rotation. They are never stored in code or shown in the UI.
-5. **Authentication.**
-   - Staff sign in with a password plus TOTP (2FA).
-   - Customers sign in with an OTP sent by SMS or WhatsApp.
-   - Sessions use a 30-minute idle timeout and rotating JWTs.
-   - The admin console has an IP allow-list.
-6. **Mobile integrity.** The field app is bound to a registered device. It runs root and jailbreak checks and detects mock-location apps, and it signs every location ping.
-7. **Audit.** Every PII read and every write goes to `audit_log`, which is append-only and kept for 3 years.
-8. **Backups.** Encrypted nightly snapshots plus 7-day point-in-time recovery. A restore test runs monthly.
-9. **Compliance.** The design follows India's Digital Personal Data Protection Act, 2023. It records consent for location tracking during working hours only, and staff can see their own tracking data.
+Implemented now:
+1. **Credentials stay on the server.** They live in `.env` (git-ignored, `chmod 600`). The browser only ever sees a masked URI.
+2. **Strict schema validation** on every collection: required fields, enums, number ranges and date formats.
+3. **NoSQL-injection guard.** The API rejects any key that starts with `$`, contains `.`, or is named `__proto__`. Only whitelisted collections can be written. Products and areas are read-only.
+4. **Request limits.** 1 MB maximum body, 500 changes per request, JSON only.
+5. **HTTP security headers.** CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`.
+6. **Static files are whitelisted.** `.env`, `server/` and `node_modules/` can never be downloaded.
+7. **Optional write token.** Set `API_TOKEN` and every write must send `Authorization: Bearer <token>`.
+8. **Audit log** with a 3-year TTL.
+9. **Bound to localhost** by default (`HOST=127.0.0.1`).
+
+To do before go-live:
+- Real login (JWT) with 2FA for staff and OTP for customers. Enforce role scopes on the server; today the role switcher is client-side for demo purposes.
+- In Atlas, create a dedicated database user `ngage_app` with `readWrite` on `ngage_connect` only. Do not use `admin`.
+- In Atlas **Network Access**, allow only the production server's IP.
+- Use Queryable Encryption / CSFLE for PII fields (phone, email, GSTIN, GPS).
+- Turn on Atlas continuous backup (point-in-time recovery).
 
 ## 6. GPS & mobile tracking rules
 
@@ -113,7 +96,8 @@ audit_log        (id, ts, user_id, action, entity, entity_id, ip, user_agent)   
 
 ## 7. Prototype → production checklist
 
-- [ ] Replace `js/data.js` with API calls (`GET /customers`, `POST /visits/:id/check-in`, …)
+- [x] Database: MongoDB Atlas with validators, indexes, seed data and an audit log
+- [x] API: bootstrap, sync, health and reset, with every change persisted
 - [ ] Authentication and role from the token (remove the role switcher)
 - [ ] WebSocket feed for live tracking (the prototype simulates movement every 5 s)
 - [ ] Real file uploads for claim photos and selfies
