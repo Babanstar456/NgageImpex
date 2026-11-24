@@ -279,7 +279,7 @@
         inLoc: e.field ? 'Field — ' + AREAS.find((a) => a.id === e.area).name : 'Kolkata Office, Tagore Park',
         mode: e.field ? 'Mobile GPS' : 'Office geofence',
       };
-      if (d === 0) { rec.out = null; if (i === 1) { rec.in = null; rec.status = 'Not punched'; } }
+      if (d === 0) { rec.out = null; if (i === 1) { rec.in = null; rec.status = 'Not punched'; } else if (i === 0 || i === 8) { rec.status = 'Present'; rec.in = i ? 571 : 552; } }
       ATTENDANCE.push(rec);
     }
   });
