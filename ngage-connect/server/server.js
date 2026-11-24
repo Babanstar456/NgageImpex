@@ -21,6 +21,7 @@ const PORT = +process.env.PORT || 8080;
 const HOST = process.env.HOST || '127.0.0.1';
 const PROD = process.env.NODE_ENV === 'production';
 const DEMO = String(process.env.DEMO_MODE).toLowerCase() === 'true';
+const SHOW_DEMO = DEMO && String(process.env.SHOW_DEMO_ACCOUNTS).toLowerCase() === 'true'; // list demo logins on the login page
 const MAX_BODY = 1024 * 1024;
 const BY_KEY = Object.fromEntries(COLLECTIONS.map((c) => [c.key, c]));
 const LABEL = { CUSTOMERS: 'customer', DEALERS: 'dealer', EMPLOYEES: 'employee', OPPS: 'opportunity', OUTCOMES: 'outcome', CLAIMS: 'warranty claim', VISITS: 'visit', ATTENDANCE: 'attendance record', ACTIVITIES: 'activity', CSAT_RESPONSES: 'CSAT response', REGISTERED: 'registration', PRODUCTS: 'product', PARTNERS: 'partner', QUOTES: 'quote', SHIPMENTS: 'shipment', AREAS: 'area' };
@@ -42,6 +43,11 @@ function send(res, status, body, extra = {}) {
   res.end(JSON.stringify(body));
 }
 function readJson(req) {
+  // On Vercel the platform may already have buffered/parsed the body
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return Promise.resolve(req.body);
+    try { return Promise.resolve(JSON.parse(String(req.body) || '{}')); } catch (e) { return Promise.reject(fail(400, 'Invalid JSON')); }
+  }
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(fail(413, 'Payload too large')); req.destroy(); } else chunks.push(c); });
@@ -60,9 +66,10 @@ function assertSafe(value, depth = 0) {
 const clean = (s, n = 80) => String(s || '').replace(/[^\p{L}\p{N} .,'@()&—-]/gu, '').slice(0, n);
 
 /* ---------------- roles cache ---------------- */
-let roleCache = null;
+let roleCache = null, roleCacheAt = 0;
 async function roles(db) {
-  if (!roleCache) roleCache = Object.fromEntries((await db.collection('roles').find().toArray()).map((r) => [r._id, r]));
+  if (Date.now() - roleCacheAt > 10e3) roleCache = null; // other instances may have changed permissions
+  if (!roleCache) roleCacheAt = Date.now(), roleCache = Object.fromEntries((await db.collection('roles').find().toArray()).map((r) => [r._id, r]));
   return roleCache;
 }
 async function roleOf(db, user) { const r = (await roles(db))[user.role]; if (!r) throw fail(403, `Role "${user.role}" is not configured`); return r; }
@@ -76,7 +83,7 @@ function scopeFilter(object, scope, user) {
   return v == null ? null : { [rule[0]]: v };
 }
 async function audit(db, req, user, action, level = 'info') {
-  const doc = { at: new Date(), user: user ? user.name : 'anonymous', role: user ? user.role : '', action: String(action).slice(0, 300), ip: req.socket.remoteAddress, level };
+  const doc = { at: new Date(), user: user ? user.name : 'anonymous', role: user ? user.role : '', action: String(action).slice(0, 300), ip: A.clientIp(req), level };
   await db.collection('audit_log').insertOne(doc);
   return { t: doc.at.toTimeString().slice(0, 8), user: doc.user, action: doc.action, ip: doc.ip, level };
 }
@@ -290,8 +297,10 @@ function serveStatic(req, res, pathname) {
 }
 
 /* ---------------- router ---------------- */
-const server = http.createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
+async function handler(req, res) {
+  const u = new URL(req.url, 'http://localhost');
+  let pathname = u.pathname;
+  if (!pathname.startsWith('/api/') || pathname === '/api/index' || pathname === '/api/index.js') { const p = u.searchParams.get('__p'); if (p != null) pathname = '/api/' + p; }
   if (!pathname.startsWith('/api/')) return req.method === 'GET' || req.method === 'HEAD' ? serveStatic(req, res, pathname) : send(res, 405, { error: 'Method not allowed' });
   try {
     const db = await connect();
@@ -302,8 +311,8 @@ const server = http.createServer(async (req, res) => {
 
     // public endpoints
     if (req.method === 'GET' && pathname === '/api/auth/config') {
-      const demoAccounts = DEMO ? (await db.collection('users').find({ active: true, _id: { $in: ['U-E100', 'U-E101', 'U-E102', 'U-E109', 'U-C1019'] } }, { projection: { email: 1, name: 1, role: 1, title: 1 } }).toArray()).map(({ _id, ...u }) => u) : [];
-      return send(res, 200, { demo: DEMO, demoAccounts, idleTimeoutMin: A.IDLE_MINUTES });
+      const demoAccounts = SHOW_DEMO ? (await db.collection('users').find({ active: true, _id: { $in: ['U-E100', 'U-E101', 'U-E102', 'U-E109', 'U-C1019'] } }, { projection: { email: 1, name: 1, role: 1, title: 1 } }).toArray()).map(({ _id, ...u }) => u) : [];
+      return send(res, 200, { demo: SHOW_DEMO, demoAccounts, idleTimeoutMin: A.IDLE_MINUTES });
     }
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       const body = await readJson(req); assertSafe(body);
@@ -352,9 +361,13 @@ const server = http.createServer(async (req, res) => {
     if (status >= 500) console.error(new Date().toISOString(), req.method, pathname, e.message);
     send(res, status, { error: status === 500 ? 'Internal server error' : status === 503 ? 'Database unavailable' : e.message });
   }
-});
+}
+module.exports = { handler };
 
+if (require.main === module) {
+const server = http.createServer(handler);
 connect()
   .then(() => console.log(`✓ Connected to MongoDB ${maskedUri()} (db "${DB_NAME}")${DEMO ? ' · DEMO_MODE on' : ''}`))
   .catch((e) => console.error(`✗ MongoDB not reachable (${e.message}).`))
   .finally(() => server.listen(PORT, HOST, () => console.log(`Ngage Connect running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`)));
+}

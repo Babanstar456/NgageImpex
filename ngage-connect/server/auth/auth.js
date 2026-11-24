@@ -10,6 +10,12 @@ const ABSOLUTE_HOURS = 12;
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 
+/** Real client IP. Behind Vercel's proxy use X-Forwarded-For (trusted only there, so it can't be spoofed locally). */
+function clientIp(req) {
+  if (process.env.VERCEL || process.env.TRUST_PROXY === 'true') { const f = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (f) return f; }
+  return req.socket.remoteAddress;
+}
+
 /* ---------------- passwords ---------------- */
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 function hashPassword(password) {
@@ -59,7 +65,7 @@ async function createSession(db, req, user) {
   const now = new Date();
   await db.collection('sessions').insertOne({
     _id: sha(token), userId: user._id, role: user.role, createdAt: now, lastSeen: now,
-    expiresAt: new Date(now.getTime() + ABSOLUTE_HOURS * 3600e3), ip: req.socket.remoteAddress, ua: String(req.headers['user-agent'] || '').slice(0, 200),
+    expiresAt: new Date(now.getTime() + ABSOLUTE_HOURS * 3600e3), ip: clientIp(req), ua: String(req.headers['user-agent'] || '').slice(0, 200),
   });
   return token;
 }
@@ -91,7 +97,7 @@ const rateLimited = (ip) => recent(ip).length >= MAX_IP_FAILURES;
 const noteFailure = (ip) => recent(ip).push(Date.now());
 
 async function login(db, req, email, password) {
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   const ua = String(req.headers['user-agent'] || '').slice(0, 200);
   const history = db.collection('login_history');
   const record = (user, result) => history.insertOne({ at: new Date(), email: String(email).slice(0, 120), userId: user ? user._id : null, name: user ? user.name : null, ip, ua, result });
@@ -127,5 +133,5 @@ const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, role: u.ro
 
 module.exports = {
   SESSION_COOKIE, IDLE_MINUTES, ABSOLUTE_HOURS, hashPassword, verifyPassword, passwordProblem, tempPassword,
-  createSession, getSession, destroySession, login, cookie, publicUser,
+  createSession, getSession, destroySession, login, cookie, publicUser, clientIp,
 };

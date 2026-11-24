@@ -46,7 +46,9 @@
           <p class="muted" style="margin:0 0 18px">CRM · Field force · Warranty · Trade</p>
           <div id="loginMsg" class="login-msg ${message ? '' : 'hide'}" role="alert">${message ? esc(message) : ''}</div>
           ${AUTH.offline ? `
-            <div class="login-msg info">${ic('wifi', 'sm')} <span>Not connected to the server, so sign-in is unavailable. Start it with <code>npm start</code> and open <b>http://localhost:8080</b> — or explore the offline demo:</span></div>
+            <div class="login-msg info">${ic('wifi', 'sm')} <span>The Ngage Connect server isn't running, so sign-in is unavailable. Start it with <code>npm start</code> in the <b>ngage-connect</b> folder, then press <b>Retry</b> — this page will switch to the secure sign-in automatically.</span></div>
+            <button class="btn primary block lg" data-act="retryServer" style="margin-bottom:14px">${ic('refresh')}Retry connection</button>
+            <div class="subtle" style="margin:4px 0 8px">Or explore the offline demo (sample data, nothing is saved to the database):</div>
             <div class="role-pick">${[['Admin', 'System Administrator', 'key'], ['Manager', 'Regional Manager', 'chart'], ['Salesman', 'Field Sales Executive', 'pin'], ['Employee', 'Service & Back-office', 'clip'], ['Customer', 'Customer Portal', 'user']].map(([r, l, i]) => `<button class="btn" data-act="offlineLogin" data-role="${r}">${ic(i)}<span><b>${r}</b><small>${l}</small></span></button>`).join('')}</div>`
           : `
           <form id="loginForm" novalidate>
@@ -111,6 +113,13 @@
       ? { id: 'offline', name: D.PORTAL_CUSTOMER.name, email: D.PORTAL_CUSTOMER.email, role: 'Customer', customerId: D.PORTAL_CUSTOMER.id, area: D.PORTAL_CUSTOMER.area }
       : { id: 'offline', name: e.name, email: e.email, role: r._id, empId, area: e.area, title: e.designation };
     N.afterLogin({ user, role: { id: r._id, name: r.name, external: r.external }, permissions: r.permissions, fls: r.fls, system: r.system });
+  };
+  ACTIONS.retryServer = async (el) => {
+    el.disabled = true; el.innerHTML = '<span class="spin"></span> Looking for the server…';
+    const live = await N.findServer();
+    if (live) { location.replace(`${live}/#/home`); return; }
+    el.disabled = false; el.innerHTML = `${ic('refresh')}Retry connection`;
+    const m = $('#loginMsg'); m.className = 'login-msg'; m.textContent = 'Still not reachable at http://localhost:8080. Make sure “npm start” is running.';
   };
   ACTIONS.demoFill = (el) => { const f = $('#loginForm'); f.elements.email.value = el.dataset.email; f.elements.password.focus(); };
   ACTIONS.togglePw = (el) => { const i = $('#lgPw'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.innerHTML = `${ic('lock', 'sm')}${show ? 'Hide' : 'Show'}`; };

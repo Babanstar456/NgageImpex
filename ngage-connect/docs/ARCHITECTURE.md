@@ -67,6 +67,30 @@ Run `npm run db:init` to create every collection with a **`$jsonSchema` validato
 
 **How saving works:** the app loads everything from `GET /api/bootstrap`. After each action, it sends only the documents that changed to `POST /api/sync`. The server bulk-upserts them and writes an `audit_log` entry. If the server can't be reached, the app keeps working with browser storage.
 
+## 4b. Business modules curated from ngageimpex.com
+
+- **Products & Price Book.** 23 catalogue items in the website's six divisions: Consumables & Spares, Consumer Goods, Electric Vehicles, Machineries (aviation GSE and mesh/wedge-wire equipment), Steel, and Services (HR solutions, market entry, entity setup).
+- **Partners.** The principal partners named on the website: Hongyuan Refractory, China Coal No. 3 Construction (Group), and Techking China.
+- **Quotes (CPQ).** Line items come from the price book, with discount and 18% GST. A discount above 10% needs a Manager's approval, and the server enforces this. A printable quotation carries the Ngage letterhead. When the customer accepts, the linked opportunity is marked Closed Won.
+- **Import shipments.** Each consignment goes through these stages: PO Placed → In Production → Shipped (China/HK) → At Port (Kolkata/Haldia) → Customs Cleared → Delivered. Each shipment records the vessel, container, bill of lading, incoterm and the customer order it fulfils.
+- **Dashboard.** Pipeline by division, plus a **Repeat business** KPI taken from Ngage's stated aim: *"making one single occurrence of a business into a regular recurrence"*.
+
+## 4c. Authentication & RBAC
+
+| Collection | Purpose |
+|---|---|
+| `users` | email (unique), scrypt `passwordHash`, role, empId/customerId link, lockout state, `mustChangePassword` |
+| `roles` | Profiles: `permissions[object] = {read, create, edit, delete}`, `fls[object] = [hidden fields]`, `system` permissions |
+| `sessions` | SHA-256 of the session token (the raw token exists only in the HttpOnly cookie). TTL index on `expiresAt` |
+| `login_history` | Every attempt with its result, IP and user agent. 1-year TTL |
+
+How the server enforces access:
+- **Reads:** `/api/bootstrap` filters each collection by the profile's sharing scope and strips hidden fields.
+- **Writes:** `/api/sync` checks create, edit or delete rights. It checks the scope against both the stored record and the new version, so nobody can reassign a record out of their own reach.
+- **Hidden fields** are carried over from the stored record, so a user who can't see a field can't erase it.
+- **Approval rules** are enforced too: quote discounts above 10% and claim approvals.
+- **One policy file.** The rules live in `js/policy.js`, which the server and the browser both load.
+
 ## 5. Database security ("DB Secure")
 
 Implemented now:
@@ -81,7 +105,9 @@ Implemented now:
 9. **Bound to localhost** by default (`HOST=127.0.0.1`).
 
 To do before go-live:
-- Real login (JWT) with 2FA for staff and OTP for customers. Enforce role scopes on the server; today the role switcher is client-side for demo purposes.
+- Two-factor authentication: TOTP for staff, OTP by SMS/WhatsApp for customers. Login, sessions and role-based access are already in place.
+- Set `DEMO_MODE=false`, `NODE_ENV=production`, then reset everyone's password. Remove `js/data.js` seed data from the production build.
+- Serve over HTTPS (reverse proxy). Session cookies are marked `Secure` automatically behind HTTPS.
 - In Atlas, create a dedicated database user `ngage_app` with `readWrite` on `ngage_connect` only. Do not use `admin`.
 - In Atlas **Network Access**, allow only the production server's IP.
 - Use Queryable Encryption / CSFLE for PII fields (phone, email, GSTIN, GPS).

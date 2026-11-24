@@ -30,6 +30,18 @@ const USER_SCHEMA = { $jsonSchema: { bsonType: 'object', required: ['email', 'na
   empId: { bsonType: ['string', 'null'] }, customerId: { bsonType: ['string', 'null'] }, failedAttempts: { bsonType: ['int', 'long', 'double', 'null'] },
 } } };
 
+/** Quotes must point at the customers/opportunities that really exist in this database */
+async function alignQuotes(db, quotes) {
+  const custs = new Map((await db.collection('customers').find({}, { projection: { owner: 1 } }).toArray()).map((c) => [c._id, c]));
+  const opps = await db.collection('opportunities').find({}, { projection: { customerId: 1, stage: 1, owner: 1 } }).toArray();
+  return quotes.filter((q) => custs.has(q.customerId)).map((q) => {
+    q.owner = custs.get(q.customerId).owner;
+    const o = opps.find((x) => x._id === q.opportunityId && x.customerId === q.customerId) || opps.find((x) => x.customerId === q.customerId && !String(x.stage).startsWith('Closed'));
+    q.opportunityId = o ? o._id : null;
+    return q;
+  });
+}
+
 async function init({ reset = false, log = console.log } = {}) {
   const db = await connect();
   log(`MongoDB  ${maskedUri()}  →  database "${DB_NAME}"`);
@@ -108,7 +120,8 @@ async function init({ reset = false, log = console.log } = {}) {
     if (['products', 'employees'].includes(def.name)) continue;
     const col = db.collection(def.name);
     if ((await col.estimatedDocumentCount()) > 0) continue;
-    const docs = (NG[def.key] || []).map((o) => toDoc(def, o));
+    let docs = (NG[def.key] || []).map((o) => toDoc(def, o));
+    if (def.name === 'quotes') docs = await alignQuotes(db, docs);
     if (docs.length) await col.insertMany(docs, { ordered: true });
     log(`  ✓ ${def.name.padEnd(16)} ${String(docs.length).padStart(4)} documents seeded`);
     seededAny = true;

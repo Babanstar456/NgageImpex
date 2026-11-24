@@ -1399,7 +1399,23 @@
   window.addEventListener('hashchange', () => { closeModal(); render(); });
 
   /* ---------------- Session start ---------------- */
+  /** Opened as a local file? Find the running server and switch to it (sign-in needs the server). */
+  const SERVER_URLS = ['http://localhost:8080', 'http://127.0.0.1:8080'];
+  async function findServer() {
+    for (const url of SERVER_URLS) {
+      try {
+        const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 1500);
+        await fetch(url + '/api/auth/config', { mode: 'no-cors', signal: ctrl.signal }); clearTimeout(t);
+        return url;
+      } catch (e) { /* not reachable */ }
+    }
+    return null;
+  }
   async function start() {
+    if (location.protocol === 'file:') {
+      const live = await findServer();
+      if (live) { location.replace(`${live}/${location.hash || '#/home'}`); return; }
+    }
     if (/^https?:$/.test(location.protocol)) {
       try { AUTH.config = await api('/api/auth/config'); } catch (e) { AUTH.config = null; }
       if (AUTH.config) {
@@ -1433,7 +1449,7 @@
   window.NGC = {
     D, $, $$, esc, ic, ICONS, inr, inrFull, fdate, fmin, emp, cust, dealer, area, prod, avatar, stars, chip, toneOf, TONE,
     head, kpi, card, seg, meter, table, tr, empty, legend, modal, closeModal, toast, formData, footSave, opt, makeMap,
-    S, AUTH, API, PAGES, ACTIONS, GUARDS, applyGuards, MODULES, MOD_OBJ, POLICY, render, renderShell, cleanup, persist, api, connectApi, afterLogin, me, isStaff, isMgr,
+    S, AUTH, API, PAGES, ACTIONS, GUARDS, applyGuards, MODULES, MOD_OBJ, POLICY, render, renderShell, cleanup, persist, api, connectApi, afterLogin, findServer, me, isStaff, isMgr,
     perm, canRead, canCreate, canEdit, canDelete, sys, hiddenField, allowed, TODAY, Charts, store, loadHealth, dbCardHtml, onSessionExpired,
   };
   window.addEventListener('DOMContentLoaded', start);
