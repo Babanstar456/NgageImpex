@@ -42,6 +42,19 @@ jobs:
           if [ -z "$KS_ALIAS" ]; then echo "::error::Missing secret ANDROID_KEY_ALIAS";         missing=1; fi
           exit $missing
 
+      - name: Locate app folder
+        run: |
+          CFG=$(find . -name capacitor.config.json -not -path "*/node_modules/*" -not -path "./.git/*" | head -n 1)
+          if [ -z "$CFG" ]; then
+            echo "::error::capacitor.config.json not found in this repo. Upload package.json, capacitor.config.json and the www/ folder (from ngage-connect-android.zip)."
+            echo "Files in repo:"; find . -path ./.git -prune -o -type f -print | head -n 50
+            exit 1
+          fi
+          APP_DIR=$(dirname "$CFG")
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+          echo "Using app folder: $APP_DIR"
+          ls -la "$APP_DIR"
+
       - name: Resolve version
         env:
           INPUT_VERSION: ${{ inputs.version_name }}
@@ -72,9 +85,11 @@ jobs:
           java-version: 21
 
       - name: Install Capacitor
+        working-directory: ${{ env.APP_DIR }}
         run: npm install --no-audit --no-fund
 
       - name: Create / sync Android project
+        working-directory: ${{ env.APP_DIR }}
         run: |
           if [ ! -d android ]; then
             npx cap add android
@@ -84,14 +99,18 @@ jobs:
       # Optional: put a square PNG (1024x1024 or larger) at assets/logo.png
       # to get your own launcher icon and splash. Otherwise the default icon is used.
       - name: Generate app icon from assets/logo.png
-        if: hashFiles('assets/logo.png', 'assets/icon-only.png') != ''
+        working-directory: ${{ env.APP_DIR }}
         continue-on-error: true
-        run: >
-          npx --yes @capacitor/assets@3 generate --android
-          --iconBackgroundColor '#ffffff'
-          --splashBackgroundColor '#ffffff'
+        run: |
+          if [ -f assets/logo.png ] || [ -f assets/icon-only.png ]; then
+            npx --yes @capacitor/assets@3 generate --android \
+              --iconBackgroundColor '#ffffff' --splashBackgroundColor '#ffffff'
+          else
+            echo "No assets/logo.png in $APP_DIR - using default icon"
+          fi
 
       - name: Set versionCode / versionName
+        working-directory: ${{ env.APP_DIR }}
         run: |
           GRADLE=android/app/build.gradle
           sed -i -E "s/versionCode(\s*=)?\s+[0-9]+/versionCode = ${VERSION_CODE}/" "$GRADLE"
@@ -99,7 +118,7 @@ jobs:
           grep -nE "versionCode|versionName" "$GRADLE"
 
       - name: Build release APK (unsigned)
-        working-directory: android
+        working-directory: ${{ env.APP_DIR }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
@@ -111,6 +130,7 @@ jobs:
           printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
       - name: Align and sign APK
+        working-directory: ${{ env.APP_DIR }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -132,7 +152,7 @@ jobs:
             aligned.apk
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT"
 
-          echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
+          echo "APK_PATH=$PWD/$OUT" >> "$GITHUB_ENV"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -150,4 +170,4 @@ jobs:
 
       - name: Remove keystore from runner
         if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks" aligned.apk
+        run: rm -f "$RUNNER_TEMP/release.jks" "$APP_DIR/aligned.apk"
