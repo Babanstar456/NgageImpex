@@ -90,35 +90,69 @@
     set(k, v) { try { localStorage.setItem('ngc.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
   };
   const ROLES = ['Manager', 'Salesman', 'Employee', 'Customer'];
-  const ROLE_USER = { Manager: 'E101', Salesman: 'E102', Employee: 'E109' };
+  const POLICY = window.NG_POLICY;
+  /** Signed-in user, their profile permissions, FLS and system permissions (from the server) */
+  const AUTH = { me: null, perms: {}, fls: {}, system: {}, offline: false, config: null, lastActivity: Date.now() };
+  const OFFLINE_USERS = { Admin: 'E100', Manager: 'E101', Salesman: 'E102', Employee: 'E109' };
   const S = {
     role: ROLES.includes(store.get('role')) ? store.get('role') : 'Manager',
     theme: store.get('theme', null),
     f: { custType: 'All', custQ: '', custArea: '', custHealth: '', claimStatus: 'Open', outResult: 'All', visitRange: 'Today', visitEmp: '', dealerArea: '', trackFilter: 'All', actType: 'All', actMine: true },
     maps: [], timers: [], sel: null, rating: 0, nps: null, lastPage: null,
   };
-  const me = () => (S.role === 'Customer' ? { id: D.PORTAL_CUSTOMER.id, name: D.PORTAL_CUSTOMER.name, designation: 'Customer' } : emp(ROLE_USER[S.role]));
+  const authUser = () => (AUTH.me && AUTH.me.user) || {};
+  const me = () => {
+    const u = authUser();
+    if (S.role === 'Customer') { const c = cust(u.customerId); return { id: u.customerId || c.id, name: u.name || c.name, designation: 'Customer', email: u.email }; }
+    const e = emp(u.empId);
+    return e.id ? e : { id: u.empId || null, name: u.name || '—', designation: u.title || S.role, initials: '?', area: u.area };
+  };
   const isStaff = () => S.role !== 'Customer';
+  const isMgr = () => isMgr() || S.role === 'Admin';
+  const NONE = { read: 'none', create: false, edit: 'none', delete: false };
+  const perm = (o) => (AUTH.perms && AUTH.perms[o]) || NONE;
+  const canRead = (o) => perm(o).read !== 'none';
+  const canCreate = (o) => !!perm(o).create;
+  const uctx = () => { const u = authUser(); return { empId: u.empId || null, customerId: u.customerId || null, area: u.area || null }; };
+  const canEdit = (o, rec) => !!rec && POLICY.inScope(o, perm(o).edit, rec, uctx());
+  const canDelete = (o, rec) => !!perm(o).delete && canEdit(o, rec);
+  const sys = (k) => !!(AUTH.system && AUTH.system[k]);
+  const hiddenField = (o, f) => ((AUTH.fls && AUTH.fls[o]) || []).includes(f);
 
   /* ---------------- Persistence (browser storage; replaced by the API in production) ---------------- */
   const DATA_KEY = 'ngc.data.v1';
   const PERSIST = ['CUSTOMERS', 'DEALERS', 'OPPS', 'OUTCOMES', 'CLAIMS', 'VISITS', 'ATTENDANCE', 'ACTIVITIES', 'REGISTERED'];
   /* ---- MongoDB API sync (used when served by `npm start`) ---- */
   const API = { on: false, snap: {}, queue: Promise.resolve(), state: 'offline', health: null };
-  const SYNC_KEYS = { CUSTOMERS: (x) => x.id, DEALERS: (x) => x.id, EMPLOYEES: (x) => x.id, OPPS: (x) => x.id, OUTCOMES: (x) => x.id, CLAIMS: (x) => x.id, VISITS: (x) => x.id, ATTENDANCE: (x) => `${x.empId}|${x.date}`, ACTIVITIES: (x) => x.id, REGISTERED: (x) => x.id, CSAT_RESPONSES: (x) => x.id };
+  /** All server calls go through here: CSRF header, JSON, session-expiry handling */
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...opts, headers: { 'X-Requested-With': 'ngage', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && !/\/auth\/(login|config|me)$/.test(path)) { onSessionExpired(j.error); }
+    if (r.status === 428 && window.NGC && NGC.forcePasswordChange) NGC.forcePasswordChange();
+    if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
+    return j;
+  }
+  function onSessionExpired(msg) {
+    if (!AUTH.me) return;
+    AUTH.me = null; API.on = false; cleanup(); closeModal();
+    if (window.NGC && NGC.showLogin) NGC.showLogin(msg || 'Your session has expired. Please log in again.');
+  }
+  const SYNC_KEYS = { PRODUCTS: (x) => x.sku, PARTNERS: (x) => x.id, QUOTES: (x) => x.id, SHIPMENTS: (x) => x.id, CUSTOMERS: (x) => x.id, DEALERS: (x) => x.id, EMPLOYEES: (x) => x.id, OPPS: (x) => x.id, OUTCOMES: (x) => x.id, CLAIMS: (x) => x.id, VISITS: (x) => x.id, ATTENDANCE: (x) => `${x.empId}|${x.date}`, ACTIVITIES: (x) => x.id, REGISTERED: (x) => x.id, CSAT_RESPONSES: (x) => x.id };
   const coll = (k) => (k === 'CSAT_RESPONSES' ? D.CSAT.responses : D[k]);
   function snapshot() { for (const k in SYNC_KEYS) API.snap[k] = new Map(coll(k).map((x) => [SYNC_KEYS[k](x), JSON.stringify(x)])); }
   async function connectApi() {
     if (!/^https?:$/.test(location.protocol)) return false;
     try {
-      const r = await fetch('/api/bootstrap', { cache: 'no-store' });
-      if (!r.ok) return false;
-      const data = await r.json();
-      for (const k of [...Object.keys(SYNC_KEYS), 'AREAS', 'PRODUCTS']) if (Array.isArray(data[k]) && data[k].length) coll(k).splice(0, coll(k).length, ...data[k]);
-      if (data.TRAILS) Object.assign(D.TRAILS, data.TRAILS);
-      if (Array.isArray(data.AUDIT)) D.AUDIT.splice(0, D.AUDIT.length, ...data.AUDIT);
+      const data = await api('/api/bootstrap');
+      // Replace (not merge): records outside the user's sharing scope must not linger from the offline seed
+      for (const k of [...Object.keys(SYNC_KEYS), 'AREAS']) coll(k).splice(0, coll(k).length, ...(Array.isArray(data[k]) ? data[k] : []));
+      for (const k of Object.keys(D.TRAILS)) delete D.TRAILS[k];
+      Object.assign(D.TRAILS, data.TRAILS || {});
+      D.AUDIT.splice(0, D.AUDIT.length, ...(data.AUDIT || []));
       if (data.CSAT_SUMMARY) { const { responses, ...rest } = data.CSAT_SUMMARY; Object.assign(D.CSAT, rest); }
-      D.PORTAL_CUSTOMER = D.CUSTOMERS.find((c) => c.id === D.PORTAL_CUSTOMER.id) || D.PORTAL_CUSTOMER;
+      const u = authUser();
+      if (u.customerId) D.PORTAL_CUSTOMER = D.CUSTOMERS.find((c) => c.id === u.customerId) || { id: u.customerId, name: u.name, email: u.email, area: u.area, lines: [] };
       API.on = true; API.state = 'ok'; snapshot();
       return true;
     } catch (e) { return false; }
@@ -135,14 +169,17 @@
     }
     if (!n) return;
     try {
-      const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User': who.name, 'X-Role': who.role }, body: JSON.stringify({ upserts, deletes }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      void who;
+      const j = await api('/api/sync', { method: 'POST', body: JSON.stringify({ upserts, deletes }) });
       snapshot(); API.state = 'ok';
       if (j.audit) D.AUDIT.unshift(j.audit);
     } catch (e) {
-      API.state = 'error';
-      toast(`⚠ Not saved to database — ${esc(e.message)}`);
+      if (e.status === 401) return;
+      if (e.status === 403 || e.status === 422) {
+        // Server refused: show why, then reload authoritative data so the UI matches the database
+        toast(`⛔ ${esc(e.message)}`);
+        await connectApi(); render(); API.state = 'ok';
+      } else { API.state = 'error'; toast(`⚠ Not saved to database — ${esc(e.message)}`); }
     }
     const dot = $('#syncDot'); if (dot) dot.className = 'sync-dot ' + API.state;
   }
@@ -173,17 +210,30 @@
     { id: 'attendance', label: 'Attendance', icon: 'clock', tile: 'c', roles: ['Manager', 'Salesman', 'Employee'], desc: 'In / out time' },
     { id: 'activities', label: 'In-house Activity', icon: 'clip', tile: 'v', roles: ['Manager', 'Employee'], desc: 'Tasks, meetings, service' },
     { id: 'csat', label: 'CSAT', icon: 'smile', tile: 'g', roles: ['Manager', 'Employee', 'Customer'], desc: 'Customer satisfaction', custLabel: 'Feedback' },
-    { id: 'admin', label: 'DB & Security', icon: 'db', tile: 'c', roles: ['Manager'], desc: 'Database & access control' },
   ];
-  const allowed = (id) => { const m = MODULES.find((x) => x.id === id); return m && m.roles.includes(S.role); };
+  const MOD_OBJ = { customers: 'CUSTOMERS', pipeline: 'OPPS', outcomes: 'OUTCOMES', warranty: 'CLAIMS', dealers: 'DEALERS', visits: 'VISITS', tracking: 'TRACKING', attendance: 'ATTENDANCE', activities: 'ACTIVITIES', csat: 'CSAT_RESPONSES' };
+  const PORTAL_MODULES = ['home', 'warranty', 'dealers', 'csat', 'quotes', 'products'];
+  /** A module is visible when the user's profile can read its object (server permissions) */
+  const allowed = (id) => {
+    const m = MODULES.find((x) => x.id === id);
+    if (!m || !AUTH.me) return false;
+    if (id === 'home') return true;
+    if (S.role === 'Customer' && !PORTAL_MODULES.includes(id)) return false;
+    if (m.check) return m.check();
+    const r = perm(m.obj || MOD_OBJ[id]).read;
+    if (id === 'tracking') return r === 'all' || r === 'area';
+    return r !== 'none';
+  };
   const label = (m) => (S.role === 'Customer' && m.custLabel ? m.custLabel : m.label);
   const BOTTOM = {
+    Admin: ['home', 'tracking', 'FAB', 'setup', 'MORE'],
     Manager: ['home', 'tracking', 'FAB', 'warranty', 'MORE'],
     Salesman: ['home', 'visits', 'FAB', 'customers', 'MORE'],
     Employee: ['home', 'activities', 'FAB', 'warranty', 'MORE'],
     Customer: ['home', 'warranty', 'FAB', 'dealers', 'MORE'],
   };
   const FAB = {
+    Admin: { icon: 'plus', act: 'quickCreate', label: 'Create' },
     Manager: { icon: 'plus', act: 'quickCreate', label: 'Create' },
     Salesman: { icon: 'pin', act: 'checkinNext', label: 'Check in' },
     Employee: { icon: 'clock', act: 'punch', label: 'Punch' },
@@ -194,13 +244,12 @@
   function renderShell() {
     const u = me();
     document.documentElement.dataset.role = S.role;
-    $('#roleSelect').value = S.role;
-    $('#meAvatar').outerHTML = `<span id="meAvatar" title="${esc(u.name)}">${avatar(u.name)}</span>`;
-    const mods = MODULES.filter((m) => m.roles.includes(S.role));
+    $('#meAvatar').outerHTML = `<button id="meAvatar" class="icon-btn user-btn" data-act="userMenu" aria-label="Account menu for ${esc(u.name)}" title="${esc(u.name)} · ${esc((AUTH.me && AUTH.me.role && AUTH.me.role.name) || S.role)}">${avatar(u.name)}</button>`;
+    const mods = MODULES.filter((m) => allowed(m.id));
     $('#navTabs').innerHTML = `<div class="app-name">${ic('grid')} ${S.role === 'Customer' ? 'Customer Portal' : 'Ngage Connect'}<span id="syncDot" class="sync-dot ${API.on ? API.state : 'offline'}" title="${API.on ? 'Connected to MongoDB — changes save automatically' : 'Offline demo mode — data saved in this browser only'}"></span></div>` +
       mods.map((m) => `<a class="nav-tab" href="#/${m.id}" data-tab="${m.id}">${ic(m.icon)}${esc(label(m))}</a>`).join('');
-    $('#bottomNav').innerHTML = BOTTOM[S.role].map((id) => {
-      if (id === 'FAB') { const f = FAB[S.role]; return `<button class="bn" data-act="${f.act}" aria-label="${f.label}"><span class="bn-fab">${ic(f.icon)}</span></button>`; }
+    $('#bottomNav').innerHTML = (BOTTOM[S.role] || BOTTOM.Employee).filter((id) => id === 'FAB' || id === 'MORE' || allowed(id)).map((id) => {
+      if (id === 'FAB') { const f = FAB[S.role] || FAB.Employee; return `<button class="bn" data-act="${f.act}" aria-label="${f.label}"><span class="bn-fab">${ic(f.icon)}</span></button>`; }
       if (id === 'MORE') return `<button class="bn" data-act="launcher">${ic('grid', 'lg')}More</button>`;
       const m = MODULES.find((x) => x.id === id);
       return `<a class="bn" href="#/${m.id}" data-tab="${m.id}">${ic(m.icon, 'lg')}${esc(label(m).split(' ')[0])}</a>`;
@@ -269,7 +318,7 @@
   const PAGES = {};
 
   /* ---------- HOME ---------- */
-  PAGES.home = () => ({ Manager: homeManager, Salesman: homeSalesman, Employee: homeEmployee, Customer: homeCustomer })[S.role]();
+  PAGES.home = () => ({ Admin: homeManager, Manager: homeManager, Salesman: homeSalesman, Employee: homeEmployee, Customer: homeCustomer })[S.role]();
 
   const openClaims = () => D.CLAIMS.filter((c) => !['Resolved', 'Rejected'].includes(c.status));
   const todayAtt = (id) => D.ATTENDANCE.find((a) => a.empId === id && a.date === TODAY);
@@ -289,16 +338,16 @@
     const days = [...Array(14)].map((_, i) => D.daysAgo(13 - i));
     const areaRows = D.AREAS.map((a) => { const ds = D.DEALERS.filter((d) => d.area === a.id); const ytd = ds.reduce((s, d) => s + d.ytd, 0), tgt = ds.reduce((s, d) => s + d.target, 0); return { a, n: ds.length, ytd, pct: tgt ? (ytd / tgt) * 100 : 0 }; }).sort((x, y) => y.ytd - x.ytd).slice(0, 6);
     const html = `
-      ${head('home', '', `${greet()}, ${esc(me().name.split(' ')[0])} · ${fdate(TODAY, 1)}`, 'Sales & Service Command Centre', `<button class="btn" data-act="exportAll">${ic('download')}Export</button><button class="btn primary" data-act="quickCreate">${ic('plus')}New</button>`)}
+      ${head('home', '', `${greet()}, ${esc(me().name.split(' ')[0])} · ${fdate(TODAY, 1)}`, 'Sales & Service Command Centre', `${sys('exportData') ? `<button class="btn" data-act="exportAll">${ic('download')}Export</button>` : ''}<button class="btn primary" data-act="quickCreate">${ic('plus')}New</button>`)}
       <div class="grid">
         ${kpi('Open pipeline', inr(open.reduce((s, o) => s + o.amount, 0)), '+12% vs Oct', 'up', 'chart', 's2')}
         ${kpi('Won this month', inr(won.reduce((s, o) => s + o.amount, 0)), `${won.length} deals`, 'up', 'rupee', 's2')}
-        ${kpi('Active customers', D.CUSTOMERS.filter((c) => ['Customer', 'Loyal'].includes(c.stage)).length, '+4 new this week', 'up', 'users', 's2')}
+        ${(() => { const active = D.CUSTOMERS.filter((c) => ['Customer', 'Loyal'].includes(c.stage)); const loyal = active.filter((c) => c.stage === 'Loyal').length; return kpi('Repeat business', Math.round((loyal / Math.max(1, active.length)) * 100) + '%', `${loyal} of ${active.length} accounts re-order`, 'up', 'refresh', 's2'); })()}
         ${kpi('Open warranty claims', oc.length, `${breach} past SLA`, breach ? 'down' : '', 'shield', 's2')}
         ${kpi('CSAT (Nov)', D.CSAT.trend[11] + '%', '+1 pt vs Oct', 'up', 'smile', 's2')}
         ${kpi('Field staff live', `${live.length}/${field.length}`, `${field.filter((e) => e.status === 'On visit').length} on dealer visits`, '', 'nav', 's2')}
 
-        ${card('Pipeline by stage', '<div class="chart" id="chPipe"></div>', { span: 's8', icon: 'chart', right: '<a href="#/pipeline" class="btn sm ghost">Open pipeline ' + ic('chev', 'sm') + '</a>' })}
+        ${card('Open pipeline by division', '<div class="chart" id="chPipe"></div>', { span: 's8', icon: 'chart', right: '<a href="#/pipeline" class="btn sm ghost">Open pipeline ' + ic('chev', 'sm') + '</a>' })}
         ${card('Warranty claims by status', '<div class="chart" id="chClaims"></div>', { span: 's4', icon: 'shield' })}
 
         <section class="card s8"><div class="card-h">${ic('nav')}<h3>Field team — live location</h3><span class="live">LIVE</span><a href="#/tracking" class="btn sm ghost">Full tracking ${ic('chev', 'sm')}</a></div><div class="map" id="mapHome"></div></section>
@@ -314,13 +363,17 @@
         ${card('Customer satisfaction (CSAT %) — last 12 months', '<div class="chart" id="chCsat"></div>', { span: 's6', icon: 'smile' })}
         ${card('Dealer visits completed — last 14 days', '<div class="chart" id="chVisits"></div>', { span: 's6', icon: 'pin' })}
 
+        ${canRead('SHIPMENTS') ? card('Inbound shipments', `<div class="list">${(D.SHIPMENTS || []).filter((x) => x.stage !== 'Delivered').sort((a, b) => (a.eta || '').localeCompare(b.eta || '')).slice(0, 5).map((x) => `<a class="li click" href="#/shipments/${x.id}" style="color:inherit;text-decoration:none"><span class="obj-icon c" style="width:34px;height:34px">${ic('pkg', 'sm')}</span><div class="grow"><div class="t">${esc(prod(x.sku).name)} · ${x.qty} ${esc(x.unit)}</div><div class="s">${esc(x.origin)} → ${esc(x.port)} · ETA ${fdate(x.eta)}</div></div>${chip(x.stage, x.stage === 'At Port' || x.stage === 'Customs Cleared' ? 'warn' : 'info')}</a>`).join('') || empty('No inbound shipments')}</div>`, { span: 's6', icon: 'pkg', flush: true, right: '<a href="#/shipments" class="btn sm ghost">All</a>' }) : ''}
+        ${canRead('QUOTES') ? card('Quotes awaiting approval', `<div class="list">${(D.QUOTES || []).filter((q) => q.status === 'Pending Approval').map((q) => `<a class="li click" href="#/quotes/${q.id}" style="color:inherit;text-decoration:none">${avatar(cust(q.customerId).name, 'sm')}<div class="grow"><div class="t">${q.id} · ${esc(cust(q.customerId).name)}</div><div class="s">${q.discountPct}% discount · by ${esc(emp(q.owner).name)}</div></div>${chip('Review')}</a>`).join('') || empty('Nothing waiting for approval')}</div>`, { span: 's6', icon: 'outcome', flush: true, right: '<a href="#/quotes" class="btn sm ghost">All quotes</a>' }) : ''}
         ${card('Area performance (YTD vs target)', table([{ h: 'Area' }, { h: 'Dealers', r: 1 }, { h: 'YTD sales', r: 1 }, { h: 'Achievement' }], areaRows.map((r) => tr([{ h: 'Area' }, { h: 'Dealers', r: 1 }, { h: 'YTD sales', r: 1 }, { h: 'Achievement' }], [`<b>${esc(r.a.name)}</b>`, r.n, `<span class="num">${inr(r.ytd)}</span>`, `<div style="display:flex;align-items:center;gap:8px;min-width:140px">${meter(r.pct, r.pct >= 80 ? 'good' : 'warn')}<span class="num">${Math.round(r.pct)}%</span></div>`], `class="click" data-go="#/dealers" data-area="${r.a.id}"`)).join('')), { span: 's6', icon: 'store', flush: true })}
         ${card('Recent activity', `<ul class="feed">${activityFeed().slice(0, 7).map((f) => `<li><span class="fi">${ic(f.icon)}</span><div><div>${f.text}</div><div class="subtle">${f.when}</div></div></li>`).join('')}</ul>`, { span: 's6', icon: 'refresh', flush: true })}
       </div>`;
     return {
       html,
       after() {
-        Charts.bar($('#chPipe'), { labels: stages, values: stages.map((s) => D.OPPS.filter((o) => o.stage === s).reduce((a, o) => a + o.amount, 0)), fmt: inr, color: 'var(--brand)', title: 'Pipeline value by stage' });
+        const divs = D.DIVISIONS || [];
+        Charts.bar($('#chPipe'), { labels: divs.map((d) => ({ 'Consumables & Spares': 'Consumables', 'Consumer Goods': 'Consumer', 'Electric Vehicles': 'EV', Machineries: 'Machinery' })[d.name] || d.name), values: divs.map((d) => open.filter((o) => prod(o.product).division === d.name).reduce((a, o) => a + o.amount, 0)), colors: divs.map((d) => `var(--${d.color})`), fmt: inr, title: 'Open pipeline by division' });
+        void stages;
         Charts.donut($('#chClaims'), { items: claimMix, sub: 'claims', title: 'Claims by status' });
         Charts.line($('#chCsat'), { labels: D.CSAT.months, series: [{ name: 'CSAT', values: D.CSAT.trend, color: 'var(--brand)' }], min: 60, max: 100, fmt: (v) => Math.round(v) + '%', area: true });
         Charts.bar($('#chVisits'), { labels: days.map((d) => fdate(d)), values: days.map((d) => D.VISITS.filter((v) => v.date === d && v.status === 'Completed').length), color: 'var(--s1)', fmt: (v) => Math.round(v) + ' visits', axisFmt: (v) => Math.round(v) });
@@ -475,7 +528,7 @@
     if (id) return customerRecord(id);
     const list = custList();
     const html = `
-      ${head('users', 'b', S.role === 'Salesman' ? 'My accounts' : 'Customer Management', 'Customers', `<button class="btn" data-act="export" data-what="customers">${ic('download')}Export</button><button class="btn primary" data-act="newCustomer">${ic('plus')}New customer</button>`)}
+      ${head('users', 'b', S.role === 'Salesman' ? 'My accounts' : 'Customer Management', 'Customers', `${sys('exportData') ? `<button class="btn" data-act="export" data-what="customers">${ic('download')}Export</button>` : ''}<button class="btn primary" data-act="newCustomer">${ic('plus')}New customer</button>`)}
       <div class="grid" style="margin-bottom:16px">
         ${kpi('Total accounts', D.CUSTOMERS.length, '', '', 'users')}
         ${kpi('Business (B2B)', D.CUSTOMERS.filter((c) => c.type === 'Business').length, '', '', 'store')}
@@ -544,7 +597,7 @@
     const results = ['Order Won', 'Quotation Sent', 'Follow-up Scheduled', 'Payment Collected', 'Issue Resolved', 'Not Interested'];
     const chans = ['Visit', 'Call', 'Demo', 'Email', 'WhatsApp'];
     const html = `
-      ${head('outcome', 'g', 'Customer outcome records', 'Outcomes', `<button class="btn" data-act="export" data-what="outcomes">${ic('download')}Export</button><button class="btn primary" data-act="logOutcome">${ic('plus')}Log outcome</button>`)}
+      ${head('outcome', 'g', 'Customer outcome records', 'Outcomes', `${sys('exportData') ? `<button class="btn" data-act="export" data-what="outcomes">${ic('download')}Export</button>` : ''}<button class="btn primary" data-act="logOutcome">${ic('plus')}Log outcome</button>`)}
       <div class="grid" style="margin-bottom:16px">
         ${kpi('Interactions (30 days)', all.length, '', '', 'outcome')}
         ${kpi('Orders won', won.length, inr(won.reduce((s, o) => s + o.value, 0)), 'up', 'rupee')}
@@ -581,7 +634,7 @@
     }
     const oc = openClaims();
     const html = `
-      ${head('shield', 'o', 'Service', 'Warranty claims', `<button class="btn" data-act="export" data-what="claims">${ic('download')}Export</button><button class="btn primary" data-act="newClaim">${ic('plus')}New claim</button>`)}
+      ${head('shield', 'o', 'Service', 'Warranty claims', `${sys('exportData') ? `<button class="btn" data-act="export" data-what="claims">${ic('download')}Export</button>` : ''}<button class="btn primary" data-act="newClaim">${ic('plus')}New claim</button>`)}
       <div class="grid" style="margin-bottom:16px">
         ${kpi('Open claims', oc.length, `${oc.filter((c) => c.priority === 'High').length} high priority`, '', 'shield')}
         ${kpi('Past SLA', oc.filter((c) => c.sla < 0).length, 'SLA = 5 working days', 'down', 'alert')}
@@ -625,7 +678,7 @@
     const l = dealerList();
     const chips = `<div class="chips-row"><button class="area-chip ${!S.f.dealerArea ? 'on' : ''}" data-act="area" data-id=""><b>All areas</b><span>${D.DEALERS.length} dealers</span></button>${D.AREAS.map((a) => `<button class="area-chip ${S.f.dealerArea === a.id ? 'on' : ''}" data-act="area" data-id="${a.id}"><b>${esc(a.name)}</b><span>${D.DEALERS.filter((d) => d.area === a.id).length} dealers · ${a.state}</span></button>`).join('')}</div>`;
     const html = `
-      ${head('store', 'y', staff ? 'Dealer network' : 'Customer support', staff ? 'Dealers & areas' : 'Find an authorised dealer', staff ? `<button class="btn" data-act="export" data-what="dealers">${ic('download')}Export</button>${S.role === 'Manager' ? `<button class="btn primary" data-act="newDealer">${ic('plus')}New dealer</button>` : ''}` : '')}
+      ${head('store', 'y', staff ? 'Dealer network' : 'Customer support', staff ? 'Dealers & areas' : 'Find an authorised dealer', staff ? `${sys('exportData') ? `<button class="btn" data-act="export" data-what="dealers">${ic('download')}Export</button>` : ''}${isMgr() ? `<button class="btn primary" data-act="newDealer">${ic('plus')}New dealer</button>` : ''}` : '')}
       ${chips}
       <div class="grid">
         <section class="card ${staff ? 's12' : 's7'}"><div class="card-h">${ic('pin')}<h3>${S.f.dealerArea ? esc(area(S.f.dealerArea).name) : 'All areas'} — ${l.length} dealers</h3>${staff ? legend([['Dealer location', 'var(--brand)']]) : ''}</div><div class="map" id="mapDealers"></div></section>
@@ -661,7 +714,7 @@
     const purposes = D.PURPOSES.map((p) => ({ p, n: done.filter((v) => v.purpose === p).length })).sort((a, b) => b.n - a.n);
     const maxP = Math.max(...purposes.map((x) => x.n));
     const html = `
-      ${head('pin', '', 'Field force', 'Dealer visit tracking', `<button class="btn" data-act="export" data-what="visits">${ic('download')}Export</button>${S.role === 'Salesman' ? `<button class="btn" data-act="checkinNext">${ic('login')}Check in</button>` : ''}<button class="btn primary" data-act="planVisit">${ic('plus')}Plan visit</button>`)}
+      ${head('pin', '', 'Field force', 'Dealer visit tracking', `${sys('exportData') ? `<button class="btn" data-act="export" data-what="visits">${ic('download')}Export</button>` : ''}${S.role === 'Salesman' ? `<button class="btn" data-act="checkinNext">${ic('login')}Check in</button>` : ''}<button class="btn primary" data-act="planVisit">${ic('plus')}Plan visit</button>`)}
       <div class="grid" style="margin-bottom:16px">
         ${kpi('Planned today', today.length, `${today.filter((v) => v.status === 'Completed').length} completed · ${today.filter((v) => v.status === 'In progress').length} in progress`, '', 'route', 's3')}
         ${kpi('GPS-verified visits', Math.round((gpsOk / Math.max(1, done.length)) * 100) + '%', 'check-in within 100 m geofence', 'up', 'pin', 's3')}
@@ -671,7 +724,7 @@
         ${card('Visit purpose (14 days)', purposes.map((x) => `<div class="hbar"><span>${esc(x.p)}</span>${meter((x.n / maxP) * 100)}<span class="num">${x.n}</span></div>`).join(''), { span: 's4', icon: 'clip' })}
       </div>
       <div class="toolbar">${seg('visitRange', ['Today', 'Last 7 days', 'Last 14 days'])}
-        ${S.role === 'Manager' ? `<select class="input" data-f="visitEmp"><option value="">All sales reps</option>${D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => `<option value="${e.id}" ${S.f.visitEmp === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>` : ''}</div>
+        ${isMgr() ? `<select class="input" data-f="visitEmp"><option value="">All sales reps</option>${D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => `<option value="${e.id}" ${S.f.visitEmp === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>` : ''}</div>
       <section class="card"><div class="card-b flush">${table(VISIT_COLS, visitRows(visitList()), { bodyId: 'visitBody' })}</div></section>`;
     return {
       html,
@@ -782,10 +835,10 @@
     const ontime = days.map((d) => { const r = D.ATTENDANCE.filter((a) => a.date === d && a.in != null); return r.length ? Math.round((r.filter((a) => a.status === 'Present').length / r.length) * 100) : 0; });
     const hours = (a) => (a.in != null && a.out != null ? ((a.out - a.in) / 60).toFixed(1) : a.in != null && a.date === TODAY ? ((nowMin() - a.in) / 60).toFixed(1) + '*' : '—');
     const html = `
-      ${head('clock', 'c', 'In / out time', 'Attendance', S.role === 'Manager' ? `<button class="btn" data-act="export" data-what="attendance">${ic('download')}Export</button>` : '')}
+      ${head('clock', 'c', 'In / out time', 'Attendance', isMgr() ? `${sys('exportData') ? `<button class="btn" data-act="export" data-what="attendance">${ic('download')}Export</button>` : ''}` : '')}
       <div class="grid">
         ${punchCard()}
-        ${S.role === 'Manager' ? `
+        ${isMgr() ? `
           ${kpi('Present', cnt('Present'), `of ${todayRows.length} staff`, '', 'check', 's3')}
           ${kpi('Late (after 09:45)', cnt('Late'), '', cnt('Late') ? 'down' : '', 'clock', 's3')}
           ${kpi('On leave / absent', cnt('On leave') + cnt('Absent'), '', '', 'user', 's3')}
@@ -815,7 +868,7 @@
 
   /* ---------- IN-HOUSE ACTIVITY ---------- */
   PAGES.activities = () => {
-    const list = D.ACTIVITIES.filter((a) => (S.f.actType === 'All' || a.type === S.f.actType) && (!S.f.actMine || S.role === 'Manager' || a.owner === me().id));
+    const list = D.ACTIVITIES.filter((a) => (S.f.actType === 'All' || a.type === S.f.actType) && (!S.f.actMine || isMgr() || a.owner === me().id));
     const all = D.ACTIVITIES;
     const html = `
       ${head('clip', 'v', 'Back office', 'In-house activity', `<button class="btn primary" data-act="newActivity">${ic('plus')}New activity</button>`)}
@@ -825,7 +878,7 @@
         ${kpi('Done', all.filter((a) => a.status === 'Done').length, 'this week', 'up', 'check')}
         ${kpi('Overdue', all.filter((a) => a.status !== 'Done' && a.due < TODAY).length, '', 'down', 'alert')}
       </div>
-      <div class="toolbar">${seg('actType', ['All', ...D.ACT_TYPES])}${S.role !== 'Manager' ? `<label class="chip" style="cursor:pointer"><input type="checkbox" data-f="actMine" ${S.f.actMine ? 'checked' : ''}> Only mine</label>` : ''}</div>
+      <div class="toolbar">${seg('actType', ['All', ...D.ACT_TYPES])}${!isMgr() ? `<label class="chip" style="cursor:pointer"><input type="checkbox" data-f="actMine" ${S.f.actMine ? 'checked' : ''}> Only mine</label>` : ''}</div>
       <div class="kanban">${['To do', 'In progress', 'Done'].map((s) => { const items = list.filter((a) => a.status === s); return `<div class="kcol" data-drop="act" data-stage="${s}"><div class="kcol-h">${s}<span>${items.length}</span></div>${items.map((a) => `<div class="kcard" draggable="true" data-drag="${a.id}" data-act="editAct" data-id="${a.id}" title="Tap to edit · drag to move"><div class="t">${esc(a.title)}</div><div class="m"><span>${esc(a.type)}</span>${chip(a.priority)}</div><div class="m" style="margin-top:6px"><span>${avatar(emp(a.owner).name, 'sm')} ${esc(emp(a.owner).name)}</span><span class="${a.due < TODAY && s !== 'Done' ? '' : ''}" style="${a.due < TODAY && s !== 'Done' ? 'color:var(--bad);font-weight:600' : ''}">${fdate(a.due)} ${a.time}</span></div></div>`).join('')}</div>`; }).join('')}</div>`;
     return { html, refresh: render };
   };
@@ -892,7 +945,7 @@
       <div class="list" style="margin:0 -16px">${Object.entries(c).map(([n, v]) => `<div class="li" style="padding:7px 16px"><span class="grow" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">${esc(n)}</span><span class="num">${v.toLocaleString('en-IN')}</span></div>`).join('')}</div>`;
   }
   async function loadHealth() {
-    try { const r = await fetch('/api/health', { cache: 'no-store' }); API.health = await r.json(); if (!r.ok) API.health = { ok: false, error: API.health.error }; }
+    try { API.health = await api('/api/health'); }
     catch (e) { API.health = { ok: false, error: e.message }; }
     const el = $('#dbCard'); if (el) el.innerHTML = dbCardHtml();
     return API.health;
@@ -906,10 +959,12 @@
     const pTone = (v) => (v === 'Full' ? 'good' : v === '—' ? '' : 'info');
     const security = [
       ['TLS 1.3 encryption in transit', 'All API, app and DB traffic; HSTS enabled', 1], ['AES-256 encryption at rest', 'Database volumes, backups and file storage (KMS-managed keys)', 1],
-      ['Field-level encryption for PII', 'Phone, email, GSTIN, GPS history — MongoDB Queryable Encryption (CSFLE)', 1], ['Schema validation & role-scoped API', 'MongoDB $jsonSchema on every collection; API scopes salesmen to own accounts, customers to own records', 1],
-      ['2-factor authentication', 'Enforced for Manager & Employee; OTP login for customers', 1], ['Device binding & mock-GPS detection', 'Field app bound to registered device; 1 alert today', 0],
+      ['Field-level encryption for PII', 'Phone, email, GSTIN, GPS history — MongoDB Queryable Encryption (CSFLE)', 1], ['Role-based access control', 'Profiles (CRUD), sharing scopes (all / area / own / self) and field-level security enforced by the API on every request', 1],
+      ['Schema validation', 'MongoDB $jsonSchema on every collection', 1],
+      ['Secure login', 'scrypt password hashing, lockout after 5 failures, rate limiting, HttpOnly SameSite cookies', 1],
+      ['2-factor authentication', 'Planned: TOTP for staff, OTP for customers', 0], ['Device binding & mock-GPS detection', 'Field app bound to registered device; 1 alert today', 0],
       ['Audit trail', 'Every change written to audit_log (TTL index keeps 3 years)', 1], ['Backups & point-in-time recovery', 'Atlas continuous backup / mongodump nightly, tested monthly', 1],
-      ['Session security', '30-min idle timeout, JWT rotation, IP allow-list for admin', 1],
+      ['Session security', 'Server-side sessions, 30-min idle timeout, 12 h max, admin can revoke sessions', 1],
       ['NoSQL-injection guard', 'API rejects $-operators and dotted keys; credentials never leave the server', 1],
     ];
     const html = `
@@ -920,8 +975,7 @@
           <h4 style="margin:16px 0 8px">Integrations</h4>
           <div class="list" style="margin:0 -16px">${[['Tally ERP (invoices, stock)', 'Synced 6 min ago'], ['WhatsApp Business API', 'Claim updates & CSAT surveys'], ['SMS gateway (OTP)', 'DLT registered'], ['Maps & geocoding', 'Live tracking, geofences']].map(([n, s]) => `<div class="li"><div class="grow"><div class="t">${n}</div><div class="s">${s}</div></div>${chip('Active')}</div>`).join('')}</div>`, { span: 's6', icon: 'db' })}
         <section class="card s6"><div class="card-h">${ic('lock')}<h3>Security posture</h3>${chip(`${security.filter((x) => x[2]).length} of ${security.length} passing`, 'good')}</div><div class="card-b flush">${security.map(([t, s, ok]) => `<div class="sec-item"><span class="ok ${ok ? '' : 'w'}">${ic(ok ? 'check' : 'alert', 'sm')}</span><div><b>${t}</b><div class="subtle">${s}</div></div></div>`).join('')}</div></section>
-        ${card('Role permissions', table([{ h: 'Module' }, { h: 'Manager' }, { h: 'Salesman' }, { h: 'Employee' }, { h: 'Customer' }], perms.map((p) => tr([{ h: 'Module' }, { h: 'Manager' }, { h: 'Salesman' }, { h: 'Employee' }, { h: 'Customer' }], [`<b>${p[0]}</b>`, ...p.slice(1).map((v) => `<span class="perm">${chip(v, pTone(v))}</span>`)])).join('')), { span: 's7', icon: 'key', flush: true })}
-        ${card('Audit log', `<div class="list">${D.AUDIT.map((a) => `<div class="li" style="align-items:flex-start"><span class="num subtle" style="width:60px;flex:none">${a.t.slice(0, 5)}</span><div class="grow"><div style="white-space:normal">${esc(a.action)}</div><div class="s">${esc(a.user)} · ${esc(a.ip)}</div></div>${a.level === 'warn' ? chip('Review') : ''}</div>`).join('')}</div>`, { span: 's5', icon: 'clip', flush: true })}
+        ${card('Audit log', `<div class="list">${D.AUDIT.map((a) => `<div class="li" style="align-items:flex-start"><span class="num subtle" style="width:60px;flex:none">${a.t.slice(0, 5)}</span><div class="grow"><div style="white-space:normal">${esc(a.action)}</div><div class="s">${esc(a.user)} · ${esc(a.ip)}</div></div>${a.level === 'warn' ? chip('Review') : ''}</div>`).join('')}</div>`, { span: 's12', icon: 'clip', flush: true })}
       </div>`;
     return { html, after() { if (API.on) loadHealth(); } };
   };
@@ -957,7 +1011,7 @@
   const gpsBox = (id) => `<div class="gps-box" id="${id}"><span class="spin" style="color:var(--brand)"></span><div><b>Getting your GPS location…</b><div class="subtle">Location is required for check-in</div></div></div>`;
   const gpsResult = (loc, note) => `<span class="obj-icon g" style="width:34px;height:34px">${ic('pin', 'sm')}</span><div><b>${loc.lat}, ${loc.lng}</b> <span class="subtle">±${loc.acc} m${loc.sim ? ' · demo location' : ''}</span><div class="subtle">${note}</div></div>`;
 
-  const customerForm = (c) => `<form class="form"><label class="full">Account / customer name<input class="input" name="name" value="${esc(c.name || '')}" placeholder="Company or person name"></label><label>Type<select class="input" name="type">${opt(['Business', 'Retail'], c.type)}</select></label><label>Industry<input class="input" name="industry" value="${esc(c.industry || '')}" placeholder="Steel, Aviation, Consumer…"></label><label>Contact person<input class="input" name="contact" value="${esc(c.contact || '')}"></label><label>Phone<input class="input" name="phone" type="tel" value="${esc(c.phone || '')}" placeholder="+91"></label><label>Email<input class="input" name="email" type="email" value="${esc(c.email || '')}"></label><label>GSTIN<input class="input" name="gst" value="${esc(c.gst || '')}"></label><label>Area<select class="input" name="area">${opt(D.AREAS.map((a) => [a.id, a.name]), c.area)}</select></label><label>Product interest<select class="input" name="line">${opt(D.PRODUCT_LINES, (c.lines || [])[0])}</select></label>${c.id ? `<label>Health<select class="input" name="health">${opt(['Healthy', 'At risk', 'New'], c.health)}</select></label>${S.role === 'Manager' ? `<label>Account owner<select class="input" name="owner">${opt(D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => [e.id, e.name]), c.owner)}</select></label>` : ''}` : ''}</form>`;
+  const customerForm = (c) => `<form class="form"><label class="full">Account / customer name<input class="input" name="name" value="${esc(c.name || '')}" placeholder="Company or person name"></label><label>Type<select class="input" name="type">${opt(['Business', 'Retail'], c.type)}</select></label><label>Industry<input class="input" name="industry" value="${esc(c.industry || '')}" placeholder="Steel, Aviation, Consumer…"></label><label>Contact person<input class="input" name="contact" value="${esc(c.contact || '')}"></label><label>Phone<input class="input" name="phone" type="tel" value="${esc(c.phone || '')}" placeholder="+91"></label><label>Email<input class="input" name="email" type="email" value="${esc(c.email || '')}"></label><label>GSTIN<input class="input" name="gst" value="${esc(c.gst || '')}"></label><label>Area<select class="input" name="area">${opt(D.AREAS.map((a) => [a.id, a.name]), c.area)}</select></label><label>Product interest<select class="input" name="line">${opt(D.PRODUCT_LINES, (c.lines || [])[0])}</select></label>${c.id ? `<label>Health<select class="input" name="health">${opt(['Healthy', 'At risk', 'New'], c.health)}</select></label>${isMgr() ? `<label>Account owner<select class="input" name="owner">${opt(D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => [e.id, e.name]), c.owner)}</select></label>` : ''}` : ''}</form>`;
 
   const ACTIONS = {
     closeModal,
@@ -966,9 +1020,9 @@
     theme() { S.theme = isDark() ? 'light' : 'dark'; store.set('theme', S.theme); applyTheme(); render(); },
     searchToggle() { const s = $('.search'); s.classList.toggle('open'); if (s.classList.contains('open')) $('#searchInput').focus(); },
     launcher() {
-      const mods = MODULES.filter((m) => m.roles.includes(S.role));
+      const mods = MODULES.filter((m) => allowed(m.id));
       modal('All apps', `<div class="launcher">${mods.map((m) => `<a href="#/${m.id}" data-act="closeModal"><span class="obj-icon ${m.tile}" style="width:36px;height:36px">${ic(m.icon)}</span><span>${esc(label(m))}<br><small>${esc(m.desc)}</small></span></a>`).join('')}</div>
-        <div style="margin-top:16px" class="subtle">Signed in as ${esc(me().name)} (${S.role}). Use the role switcher at the top to preview other roles.<br>Data source: ${API.on ? '<b>MongoDB</b> (live, auto-saved)' : '<b>browser storage</b> (offline demo)'}</div>`, '', true);
+        <div style="margin-top:16px" class="subtle">Signed in as ${esc(me().name)} · ${esc((AUTH.me && AUTH.me.role.name) || S.role)}.<br>Data source: ${API.on ? '<b>MongoDB</b> (live, auto-saved)' : '<b>browser storage</b> (offline demo)'}</div>`, '', true);
     },
     notif() {
       const items = S.role === 'Customer'
@@ -1000,7 +1054,7 @@
 
     /* visits */
     checkinNext() {
-      const v = D.VISITS.find((x) => x.empId === ROLE_USER.Salesman && x.date === TODAY && (x.status === 'Planned' || x.status === 'In progress'));
+      const v = D.VISITS.find((x) => x.empId === me().id && x.date === TODAY && (x.status === 'Planned' || x.status === 'In progress'));
       if (!v) return toast('All visits for today are complete');
       v.status === 'In progress' ? ACTIONS.checkout({ dataset: { id: v.id } }) : ACTIONS.checkin({ dataset: { id: v.id } });
     },
@@ -1030,7 +1084,7 @@
     },
     planVisit() {
       const mineD = S.role === 'Salesman' ? D.DEALERS.filter((d) => d.assignedTo === me().id) : D.DEALERS;
-      modal('Plan dealer visit', `<form class="form"><label class="full">Dealer<select class="input" name="dealer">${opt(mineD.map((d) => [d.id, `${d.name} — ${area(d.area).name}`]))}</select></label>${S.role === 'Manager' ? `<label class="full">Sales rep<select class="input" name="emp">${opt(D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => [e.id, e.name]))}</select></label>` : ''}<label>Date<input class="input" type="date" name="date" value="${TODAY}"></label><label>Time<input class="input" type="time" name="time" value="16:30"></label><label class="full">Purpose<select class="input" name="purpose">${opt(D.PURPOSES)}</select></label></form>`, footSave('savePlanVisit', 'Add to route'));
+      modal('Plan dealer visit', `<form class="form"><label class="full">Dealer<select class="input" name="dealer">${opt(mineD.map((d) => [d.id, `${d.name} — ${area(d.area).name}`]))}</select></label>${isMgr() ? `<label class="full">Sales rep<select class="input" name="emp">${opt(D.EMPLOYEES.filter((e) => e.role === 'Salesman').map((e) => [e.id, e.name]))}</select></label>` : ''}<label>Date<input class="input" type="date" name="date" value="${TODAY}"></label><label>Time<input class="input" type="time" name="time" value="16:30"></label><label class="full">Purpose<select class="input" name="purpose">${opt(D.PURPOSES)}</select></label></form>`, footSave('savePlanVisit', 'Add to route'));
     },
     savePlanVisit() {
       const f = formData();
@@ -1088,7 +1142,7 @@
     },
     saveOutcome() {
       const f = formData();
-      D.OUTCOMES.unshift({ id: 'OC' + (9000 + D.OUTCOMES.length), date: TODAY, customerId: f.cust, by: isStaff() && ROLE_USER[S.role], type: f.type, result: f.result, value: +f.value || 0, next: f.next || '—', nextDate: f.nextDate, note: f.note });
+      D.OUTCOMES.unshift({ id: 'OC' + (9000 + D.OUTCOMES.length), date: TODAY, customerId: f.cust, by: me().id, type: f.type, result: f.result, value: +f.value || 0, next: f.next || '—', nextDate: f.nextDate, note: f.note });
       closeModal(); toast('Outcome recorded'); render();
     },
     newOpp() {
@@ -1180,8 +1234,8 @@
       if (API.on) {
         el.disabled = true; el.innerHTML = '<span class="spin"></span>Re-seeding MongoDB…';
         await API.queue;
-        const r = await fetch('/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
-        if (!r || !r.ok) { el.disabled = false; el.innerHTML = ic('refresh') + 'Reset demo data'; return toast('Reset failed — see server log'); }
+        const r = await api('/api/reset', { method: 'POST', body: '{}' }).catch(() => null);
+        if (!r) { el.disabled = false; el.innerHTML = ic('refresh') + 'Reset demo data'; return toast('Reset failed — see server log'); }
       }
       location.hash = '#/home'; location.reload();
     },
@@ -1236,6 +1290,46 @@
     exportAll() { ACTIONS.export({ dataset: { what: 'customers' } }); },
   };
 
+  /* ---------------- Permission guards (UI mirror of server RBAC) ---------------- */
+  const byId = (arr, id) => arr.find((x) => x.id === id);
+  const GUARDS = {
+    newCustomer: () => canCreate('CUSTOMERS'),
+    editCustomer: (el) => canEdit('CUSTOMERS', cust(el.dataset.id)),
+    setStage: (el) => canEdit('CUSTOMERS', cust(el.dataset.id)),
+    logOutcome: () => canCreate('OUTCOMES'),
+    newClaim: () => canCreate('CLAIMS'),
+    claimAdvance: (el) => canEdit('CLAIMS', byId(D.CLAIMS, el.dataset.id)),
+    newOpp: () => canCreate('OPPS'),
+    editOpp: (el) => canEdit('OPPS', byId(D.OPPS, el.dataset.id)),
+    newDealer: () => canCreate('DEALERS'),
+    planVisit: () => canCreate('VISITS'),
+    checkin: (el) => canEdit('VISITS', byId(D.VISITS, el.dataset.id)),
+    checkout: (el) => canEdit('VISITS', byId(D.VISITS, el.dataset.id)),
+    checkinNext: () => perm('VISITS').edit !== 'none',
+    newActivity: () => canCreate('ACTIVITIES'),
+    editAct: (el) => canEdit('ACTIVITIES', byId(D.ACTIVITIES, el.dataset.id)),
+    actToggle: (el) => canEdit('ACTIVITIES', byId(D.ACTIVITIES, el.dataset.id)),
+    followUp: (el) => canEdit('CSAT_RESPONSES', byId(D.CSAT.responses, el.dataset.id)) && canCreate('ACTIVITIES'),
+    punch: () => perm('ATTENDANCE').edit !== 'none',
+    sendSurvey: () => perm('CSAT_RESPONSES').edit === 'all',
+    export: () => sys('exportData'), exportAll: () => sys('exportData'),
+    resetData: () => S.role === 'Admin',
+    quickCreate: () => ['CUSTOMERS', 'OPPS', 'OUTCOMES', 'CLAIMS', 'VISITS', 'ACTIVITIES', 'QUOTES'].some(canCreate),
+  };
+  const STRIP = new Set(['editOpp', 'editAct']);      // cards stay visible but become read-only
+  const DISABLE = new Set(['setStage', 'actToggle']);  // shown but disabled
+  function applyGuards(root = document) {
+    if (!AUTH.me || !root.querySelectorAll) return;
+    root.querySelectorAll('[data-act]').forEach((el) => {
+      const g = GUARDS[el.dataset.act];
+      if (!g || g(el)) return;
+      if (STRIP.has(el.dataset.act)) { delete el.dataset.act; el.draggable = false; el.title = ''; el.classList.add('readonly'); }
+      else if (DISABLE.has(el.dataset.act)) { el.disabled = true; el.title = 'Read-only for your profile'; }
+      else el.hidden = true;
+    });
+  }
+  new MutationObserver((muts) => { for (const m of muts) m.addedNodes.forEach((n) => n.nodeType === 1 && applyGuards(n.parentNode || n)); }).observe(document.body, { childList: true, subtree: true });
+
   /* ---------------- Global events ---------------- */
   document.addEventListener('click', (e) => {
     const a = e.target.closest('[data-act]');
@@ -1244,6 +1338,8 @@
       const link = e.target.closest('a[href]');
       if (link && link !== a && a.contains(link)) return; // nested link inside a clickable card
       if (a.type !== 'checkbox') e.preventDefault();
+      const guard = GUARDS[a.dataset.act];
+      if (guard && !guard(a)) { if (a.type === 'checkbox') a.checked = !a.checked; return toast('⛔ Your profile doesn\'t allow this action'); }
       ACTIONS[a.dataset.act](a, e); persist(); return;
     }
     const g = e.target.closest('[data-go]');
@@ -1270,6 +1366,8 @@
   document.addEventListener('drop', (e) => {
     const col = e.target.closest('[data-drop]'); if (!col) return; e.preventDefault();
     const id = e.dataTransfer.getData('text/plain'), stage = col.dataset.stage;
+    const rec = col.dataset.drop === 'opp' ? byId(D.OPPS, id) : byId(D.ACTIVITIES, id);
+    if (!canEdit(col.dataset.drop === 'opp' ? 'OPPS' : 'ACTIVITIES', rec)) { $$('.kcol.over').forEach((x) => x.classList.remove('over')); return toast('⛔ You can only move your own records'); }
     if (col.dataset.drop === 'opp') { const o = D.OPPS.find((x) => x.id === id); if (o && o.stage !== stage) { o.stage = stage; o.prob = D.PROB[stage]; toast(`${esc(o.name)} → ${stage}`); } }
     else { const a = D.ACTIVITIES.find((x) => x.id === id); if (a && a.status !== stage) { a.status = stage; toast(`Moved to ${stage}`); } }
     persist(); render();
@@ -1283,7 +1381,7 @@
     if (isStaff()) {
       D.CUSTOMERS.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 5).forEach((c) => res.push([`#/customers/${c.id}`, 'users', c.name, `Customer · ${area(c.area).name}`]));
       D.CLAIMS.filter((c) => (c.id + c.issue).toLowerCase().includes(q)).slice(0, 4).forEach((c) => res.push([`#/warranty/${c.id}`, 'shield', `${c.id} · ${c.issue}`, `Claim · ${c.status}`]));
-      if (S.role === 'Manager') D.EMPLOYEES.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 3).forEach((x) => res.push(['#/tracking', 'user', x.name, x.designation, x.id]));
+      if (isMgr()) D.EMPLOYEES.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 3).forEach((x) => res.push(['#/tracking', 'user', x.name, x.designation, x.id]));
     } else D.CLAIMS.filter((c) => c.customerId === D.PORTAL_CUSTOMER.id && (c.id + c.issue).toLowerCase().includes(q)).forEach((c) => res.push([`#/warranty/${c.id}`, 'shield', `${c.id} · ${c.issue}`, c.status]));
     D.DEALERS.filter((d) => (d.name + d.owner + area(d.area).name).toLowerCase().includes(q)).slice(0, 5).forEach((d) => res.push(['dealer:' + d.id, 'store', d.name, `Dealer · ${area(d.area).name}`]));
     box.innerHTML = res.map(([h, i, t, s, sel]) => `<a class="sr" href="${h.startsWith('#') ? h : '#'}" data-sr="${esc(h)}" ${sel ? `data-sel="${sel}"` : ''}><span class="obj-icon c" style="width:30px;height:30px">${ic(i, 'sm')}</span><span><b>${esc(t)}</b><br><span class="subtle">${esc(s)}</span></span></a>`).join('') || '<div class="empty">No matches</div>';
@@ -1297,15 +1395,46 @@
     $('#searchResults').hidden = true; $('#searchInput').value = ''; $('.search').classList.remove('open');
   });
 
-  $('#roleSelect').addEventListener('change', (e) => { S.role = e.target.value; store.set('role', S.role); S.f.actMine = true; renderShell(); location.hash = '#/home'; render(); toast(`Now viewing as ${S.role}`); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!S.theme) { applyTheme(); render(); } });
   window.addEventListener('hashchange', () => { closeModal(); render(); });
 
-  (async function start() {
+  /* ---------------- Session start ---------------- */
+  async function start() {
+    if (/^https?:$/.test(location.protocol)) {
+      try { AUTH.config = await api('/api/auth/config'); } catch (e) { AUTH.config = null; }
+      if (AUTH.config) {
+        try { return await afterLogin(await api('/api/auth/me')); } catch (e) { return NGC.showLogin(); }
+      }
+    }
+    AUTH.offline = true;
+    NGC.showLogin();
+  }
+  /** Called with the server's /me payload (or an offline demo profile) */
+  async function afterLogin(payload) {
+    AUTH.me = payload; AUTH.perms = payload.permissions || {}; AUTH.fls = payload.fls || {}; AUTH.system = payload.system || {};
+    S.role = payload.user.role; S.f.actMine = true; AUTH.lastActivity = Date.now();
+    if (payload.user.mustChangePassword) return NGC.forcePasswordChange(true);
+    NGC.hideLogin();
+    $('#main').innerHTML = `<div class="empty"><span class="spin" style="color:var(--brand)"></span><div style="margin-top:10px">Loading your workspace…</div></div>`;
+    if (!AUTH.offline) await connectApi();
+    else if (payload.user.customerId) D.PORTAL_CUSTOMER = D.CUSTOMERS.find((c) => c.id === payload.user.customerId) || D.PORTAL_CUSTOMER;
     renderShell();
-    if (/^https?:$/.test(location.protocol)) $('#main').innerHTML = `<div class="empty"><span class="spin" style="color:var(--brand)"></span><div style="margin-top:10px">Connecting to database…</div></div>`;
-    await connectApi();
-    renderShell();
+    if (!location.hash || location.hash === '#/') location.hash = '#/home';
     render();
-  })();
+  }
+  // Client-side idle timeout mirrors the server's (server is authoritative)
+  ['click', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => { AUTH.lastActivity = Date.now(); }, { passive: true }));
+  setInterval(() => {
+    const mins = (AUTH.config && AUTH.config.idleTimeoutMin) || 30;
+    if (AUTH.me && !AUTH.offline && Date.now() - AUTH.lastActivity > mins * 60e3) { api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); onSessionExpired(`You were signed out after ${mins} minutes of inactivity.`); }
+  }, 30e3);
+
+  /* ---------------- Extension surface for js/modules.js ---------------- */
+  window.NGC = {
+    D, $, $$, esc, ic, ICONS, inr, inrFull, fdate, fmin, emp, cust, dealer, area, prod, avatar, stars, chip, toneOf, TONE,
+    head, kpi, card, seg, meter, table, tr, empty, legend, modal, closeModal, toast, formData, footSave, opt, makeMap,
+    S, AUTH, API, PAGES, ACTIONS, GUARDS, applyGuards, MODULES, MOD_OBJ, POLICY, render, renderShell, cleanup, persist, api, connectApi, afterLogin, me, isStaff, isMgr,
+    perm, canRead, canCreate, canEdit, canDelete, sys, hiddenField, allowed, TODAY, Charts, store, loadHealth, dbCardHtml, onSessionExpired,
+  };
+  window.addEventListener('DOMContentLoaded', start);
 })();
