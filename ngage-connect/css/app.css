@@ -559,3 +559,115 @@ body.auth-screen > .topbar, body.auth-screen > .navbar, body.auth-screen > main,
 .sf-step.on { border-color: var(--brand); background: var(--brand-050); color: var(--brand); }
 .sf-n { font-size: 22px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .sf-arrow { color: var(--ink-3); flex: none; }
+
+/* ======================= Left sidebar navigation (desktop & tablet) ======================= */
+@media (min-width: 900px) {
+  body { --side-w: 236px; }
+  body.side-collapsed { --side-w: 68px; }
+  .topbar-inner { max-width: none; }
+  .navbar {
+    position: fixed; left: 0; bottom: 0; top: calc(var(--topbar-h) + 4px + env(safe-area-inset-top, 0px));
+    width: var(--side-w); background: var(--surface); border-bottom: 0; border-right: 1px solid var(--border);
+    overflow-y: auto; overflow-x: hidden; z-index: 30; transition: width .18s ease;
+    box-shadow: 1px 0 0 rgba(16, 17, 20, .02);
+  }
+  .navbar-inner { flex-direction: column; align-items: stretch; gap: 2px; padding: 12px 10px 16px; max-width: none; overflow: visible; min-height: 100%; }
+  .app-name {
+    border-right: 0; border-bottom: 1px solid var(--border); margin: 0 0 10px; padding: 4px 8px 12px;
+    font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); white-space: nowrap;
+  }
+  .app-name .ico { color: var(--brand); flex: none; }
+  .nav-tab {
+    height: 40px; padding: 0 12px; gap: 12px; border-bottom: 0; border-radius: 9px; position: relative;
+    color: var(--ink-2); white-space: nowrap; overflow: hidden;
+  }
+  .nav-tab .ico { flex: none; color: var(--ink-3); }
+  .nav-tab:hover { background: var(--surface-3); color: var(--ink); }
+  .nav-tab.active { background: var(--brand-050); color: var(--brand); font-weight: 600; }
+  .nav-tab.active::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--brand-gradient); }
+  .nav-tab.active .ico { color: var(--brand); }
+  .side-toggle {
+    margin-top: auto; display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 1px solid var(--border);
+    border-radius: 9px; background: var(--surface-2); color: var(--ink-2); cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; overflow: hidden;
+  }
+  .side-toggle:hover { color: var(--ink); border-color: var(--ink-3); }
+  .side-toggle .ico { flex: none; transform: rotate(180deg); transition: transform .18s; }
+  main { margin: 0 0 0 var(--side-w); max-width: none; padding: 20px 28px 40px; transition: margin-left .18s ease; }
+  /* collapsed: icons only */
+  body.side-collapsed .nt-label, body.side-collapsed .sync-dot { display: none; }
+  body.side-collapsed .nav-tab, body.side-collapsed .side-toggle, body.side-collapsed .app-name { justify-content: center; padding: 0; }
+  body.side-collapsed .app-name { padding-bottom: 12px; }
+  body.side-collapsed .side-toggle .ico { transform: none; }
+  .setup-nav { top: 80px; }
+}
+@media (min-width: 1700px) { main > * { max-width: 1560px; } }
+.side-toggle { display: none; }
+@media (min-width: 900px) { .side-toggle { display: flex; } }
+
+/* ======================= Mobile refinements (phones ≤ 899px) ======================= */
+html, body { overflow-x: hidden; }
+@media (max-width: 899px) {
+  /* inputs ≥16px so iOS doesn't zoom on focus; comfortable tap targets */
+  .input, select.input, textarea.input, .search input { font-size: 16px; min-height: 42px; }
+  .btn { min-height: 40px; }
+  .btn.sm { min-height: 34px; }
+  .icon-btn { width: 40px; height: 40px; }
+
+  /* compact page header: title on top, actions in one swipeable row */
+  .page-head { padding: 12px; gap: 10px; margin-bottom: 12px; }
+  .page-head .obj-icon { width: 34px; height: 34px; }
+  .page-head h1 { font-size: 17px; word-break: break-word; }
+  .page-head .grow { min-width: 0; flex: 1 1 calc(100% - 50px); }
+  .page-head .actions { width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .page-head .actions::-webkit-scrollbar { display: none; }
+  .page-head .actions .btn { flex: none; }
+
+  /* filters: one horizontal row that scrolls instead of stacking many lines */
+  .toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .toolbar > .input { flex: 1 0 220px; }
+  .toolbar .seg { flex-wrap: nowrap; flex: none; }
+  .chips-row { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; scroll-snap-type: x proximity; }
+  .area-chip { scroll-snap-align: start; }
+
+  /* kanban: one column per screen, swipe between stages */
+  .kanban { grid-auto-columns: 86vw; scroll-snap-type: x mandatory; margin: 0 -16px; padding: 0 16px 10px; }
+  .kcol { scroll-snap-align: center; }
+
+  /* cards & content */
+  .card-h { padding: 12px 14px 4px; }
+  .card-b { padding: 8px 14px 14px; }
+  .li { padding: 11px 14px; }
+  .hero { padding: 16px; }
+  .hero h2 { font-size: 19px; }
+  .hero .actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .hero .actions .btn { flex: none; }
+  .hbar { grid-template-columns: minmax(80px, 38%) 1fr 42px; }
+  .kpi .lbl { font-size: 12px; }
+  .highlights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .path .step { min-width: 84px; padding: 8px 12px; font-size: 12px; }
+  .donut-legend { min-width: 0; width: 100%; }
+  .pgrid { grid-template-columns: 1fr; }
+  .qsum.total { font-size: 17px; }
+  .print-doc { padding: 16px; overflow-x: auto; }
+  .pd-tbl { min-width: 520px; }
+  .ship-flow .sf-step { min-width: 96px; }
+  .setup-nav { margin: 0 -16px; border-radius: 0; border-left: 0; border-right: 0; scrollbar-width: none; }
+  .launcher { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* stacked tables: clearer record cards */
+  .tbl.stack tr { background: var(--surface); }
+  .tbl.stack td .input { max-width: 60%; }
+  .perm-tbl td { flex-wrap: wrap; }
+
+  /* bottom bar spacing for toasts and modals */
+  .modal-f { flex-wrap: wrap; }
+  .modal-f .btn { flex: 1 1 auto; }
+}
+@media (max-width: 380px) {
+  main { padding-left: 12px; padding-right: 12px; }
+  .bn { font-size: 10px; }
+  .kpi .val { font-size: 20px; }
+  .highlights, .stat-row { grid-template-columns: 1fr 1fr; gap: 8px; }
+}

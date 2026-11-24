@@ -96,10 +96,11 @@
   const OFFLINE_USERS = { Admin: 'E100', Manager: 'E101', Salesman: 'E102', Employee: 'E109' };
   const S = {
     role: ROLES.includes(store.get('role')) ? store.get('role') : 'Manager',
-    theme: store.get('theme', null),
+    theme: store.get('theme', 'light') || 'light',
     f: { custType: 'All', custQ: '', custArea: '', custHealth: '', claimStatus: 'Open', outResult: 'All', visitRange: 'Today', visitEmp: '', dealerArea: '', trackFilter: 'All', actType: 'All', actMine: true },
     maps: [], timers: [], sel: null, rating: 0, nps: null, lastPage: null,
   };
+  document.documentElement.dataset.theme = S.theme; // light by default, also on the login page
   const authUser = () => (AUTH.me && AUTH.me.user) || {};
   const me = () => {
     const u = authUser();
@@ -246,8 +247,10 @@
     document.documentElement.dataset.role = S.role;
     $('#meAvatar').outerHTML = `<button id="meAvatar" class="icon-btn user-btn" data-act="userMenu" aria-label="Account menu for ${esc(u.name)}" title="${esc(u.name)} · ${esc((AUTH.me && AUTH.me.role && AUTH.me.role.name) || S.role)}">${avatar(u.name)}</button>`;
     const mods = MODULES.filter((m) => allowed(m.id));
-    $('#navTabs').innerHTML = `<div class="app-name">${ic('grid')} ${S.role === 'Customer' ? 'Customer Portal' : 'Ngage Connect'}<span id="syncDot" class="sync-dot ${API.on ? API.state : 'offline'}" title="${API.on ? 'Connected to MongoDB — changes save automatically' : 'Offline demo mode — data saved in this browser only'}"></span></div>` +
-      mods.map((m) => `<a class="nav-tab" href="#/${m.id}" data-tab="${m.id}">${ic(m.icon)}${esc(label(m))}</a>`).join('');
+    $('#navTabs').innerHTML = `<div class="app-name">${ic('grid')}<span class="nt-label">${S.role === 'Customer' ? 'Customer Portal' : 'Ngage Connect'}</span><span id="syncDot" class="sync-dot ${API.on ? API.state : 'offline'}" title="${API.on ? 'Connected to MongoDB — changes save automatically' : 'Offline demo mode — data saved in this browser only'}"></span></div>` +
+      mods.map((m) => `<a class="nav-tab" href="#/${m.id}" data-tab="${m.id}" title="${esc(label(m))}">${ic(m.icon)}<span class="nt-label">${esc(label(m))}</span></a>`).join('') +
+      `<button class="side-toggle" data-act="toggleSide" aria-label="Collapse or expand menu">${ic('chev')}<span class="nt-label">Collapse menu</span></button>`;
+    document.body.classList.toggle('side-collapsed', store.get('sideCollapsed', innerWidth < 1200) === true);
     $('#bottomNav').innerHTML = (BOTTOM[S.role] || BOTTOM.Employee).filter((id) => id === 'FAB' || id === 'MORE' || allowed(id)).map((id) => {
       if (id === 'FAB') { const f = FAB[S.role] || FAB.Employee; return `<button class="bn" data-act="${f.act}" aria-label="${f.label}"><span class="bn-fab">${ic(f.icon)}</span></button>`; }
       if (id === 'MORE') return `<button class="bn" data-act="launcher">${ic('grid', 'lg')}More</button>`;
@@ -263,7 +266,7 @@
     $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
     $('#themeBtn').setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
   }
-  const isDark = () => S.theme === 'dark' || (!S.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  const isDark = () => S.theme === 'dark';
 
   /* ---------------- Router ---------------- */
   function parse() { const [, page = 'home', id] = (location.hash || '#/home').split('/'); return { page, id: id && decodeURIComponent(id) }; }
@@ -302,7 +305,7 @@
   function makeMap(host, center, zoom) {
     if (!host) return null;
     if (!window.L) { host.innerHTML = `<div class="map-fallback">${ic('pin', 'lg')}<div><b>Map unavailable offline</b><br><span class="subtle">Connect to the internet to load map tiles.</span></div></div>`; return null; }
-    const m = L.map(host, { zoomControl: true, scrollWheelZoom: false }).setView(center, zoom);
+    const m = L.map(host, { zoomControl: true, scrollWheelZoom: false, touchZoom: true }).setView(center, zoom);
     L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDark() ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, { attribution: '&copy; OpenStreetMap &copy; CARTO', subdomains: 'abcd', maxZoom: 19 }).addTo(m);
     S.maps.push(m);
     setTimeout(() => m.invalidateSize(), 60);
@@ -1017,6 +1020,10 @@
     closeModal,
     seg(el) { S.f[el.dataset.k] = el.dataset.v; $$(`[data-act="seg"][data-k="${el.dataset.k}"]`).forEach((b) => b.classList.toggle('on', b === el)); S.refresh ? S.refresh() : render(); },
     area(el) { S.f.dealerArea = el.dataset.id; render(); },
+    toggleSide() {
+      const c = document.body.classList.toggle('side-collapsed'); store.set('sideCollapsed', c);
+      setTimeout(() => { S.maps.forEach((m) => m.invalidateSize()); window.dispatchEvent(new Event('resize')); }, 220);
+    },
     theme() { S.theme = isDark() ? 'light' : 'dark'; store.set('theme', S.theme); applyTheme(); render(); },
     searchToggle() { const s = $('.search'); s.classList.toggle('open'); if (s.classList.contains('open')) $('#searchInput').focus(); },
     launcher() {

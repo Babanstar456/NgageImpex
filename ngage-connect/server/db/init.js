@@ -116,7 +116,9 @@ async function init({ reset = false, log = console.log } = {}) {
 
   /* 5. business data — seed collections that are still empty */
   let seededAny = false;
-  for (const def of COLLECTIONS) {
+  // quotes reference customers & opportunities, so they are seeded last
+  const seedOrder = [...COLLECTIONS].sort((a, b) => (a.name === 'quotes') - (b.name === 'quotes'));
+  for (const def of seedOrder) {
     if (['products', 'employees'].includes(def.name)) continue;
     const col = db.collection(def.name);
     if ((await col.estimatedDocumentCount()) > 0) continue;

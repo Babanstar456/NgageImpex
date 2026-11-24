@@ -15,6 +15,28 @@ npm start            # → http://localhost:8080
 
 To use it from a phone on the same Wi-Fi, set `HOST=0.0.0.0` in `.env`. Then open `http://<your-Mac's-IP>:8080` on the phone. You can find the IP with `ipconfig getifaddr en0`.
 
+## Deploying on Vercel
+
+The app deploys from GitHub. The web pages are served as static files, and the API runs as a serverless function (`api/index.js`, configured in `vercel.json`).
+
+1. **Vercel → Project → Settings → General → Root Directory:** set this to `ngage-connect`.
+2. **Vercel → Settings → Environment Variables:** add these for Production, and for Preview if you use preview deployments:
+
+   | Name | Value |
+   |---|---|
+   | `MONGODB_URI` | Your Atlas URI, with special characters in the password URL-encoded (`@` becomes `%40`) |
+   | `MONGODB_DB` | `ngage_connect` |
+   | `DEMO_MODE` | `true` for now, `false` at go-live |
+   | `DEMO_PASSWORD` | The shared demo password |
+   | `SHOW_DEMO_ACCOUNTS` | `false` |
+   | `SESSION_IDLE_MINUTES` | `30` |
+   | `NODE_ENV` | `production` (this also disables the "Reset demo data" button) |
+
+3. **MongoDB Atlas → Network Access:** Vercel functions run from changing IP addresses, so add `0.0.0.0/0` (allow from anywhere). The database user's strong password is what protects the data.
+4. Push to GitHub. Vercel redeploys automatically. Then open `https://<your-app>.vercel.app/api/auth/config`; it should return JSON.
+
+`.env` is git-ignored and never uploaded. On Vercel, settings come only from the dashboard.
+
 ## Signing in
 
 When the server runs, every user must log in. In **demo mode** (`DEMO_MODE=true` in `.env`), every account uses the password set in `DEMO_PASSWORD`. The demo accounts are not shown on the login page. Set `SHOW_DEMO_ACCOUNTS=true` if you want them listed for a local demo.
