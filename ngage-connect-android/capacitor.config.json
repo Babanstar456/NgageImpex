@@ -1,0 +1,8 @@
+{
+  "appId": "com.ngageimpex.connect",
+  "appName": "Ngage Connect",
+  "webDir": "www",
+  "server": {
+    "url": "https://ngageimpex-ngage-connect.vercel.app"
+  }
+}
