@@ -306,7 +306,7 @@
     if (!host) return null;
     if (!window.L) { host.innerHTML = `<div class="map-fallback">${ic('pin', 'lg')}<div><b>Map unavailable offline</b><br><span class="subtle">Connect to the internet to load map tiles.</span></div></div>`; return null; }
     const m = L.map(host, { zoomControl: true, scrollWheelZoom: false, touchZoom: true }).setView(center, zoom);
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDark() ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, { attribution: '&copy; OpenStreetMap &copy; CARTO', subdomains: 'abcd', maxZoom: 19 }).addTo(m);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(m);
     S.maps.push(m);
     setTimeout(() => m.invalidateSize(), 60);
     return m;

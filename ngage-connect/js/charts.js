@@ -7,7 +7,7 @@
   const registry = new Set();
   const tt = () => document.getElementById('tt');
 
-  function showTip(x, y, html) { const t = tt(); t.innerHTML = html; t.hidden = false; t.style.left = x + 'px'; t.style.top = y + 'px'; }
+  let showTip = function (x, y, html) { const t = tt(); t.innerHTML = html; t.hidden = false; t.style.left = x + 'px'; t.style.top = y + 'px'; }
   function hideTip() { const t = tt(); if (t) t.hidden = true; }
 
   function niceMax(v) {
@@ -36,6 +36,13 @@
   function register(host, draw) {
     host.__draw = draw; registry.add(host); draw();
   }
+  // touch devices: hide the tooltip when tapping elsewhere or scrolling, and after a few seconds
+  let tipTimer;
+  const origShow = showTip;
+  showTip = function (x, y, html) { origShow(x, y, html); clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 2500); };
+  document.addEventListener('touchstart', (e) => { if (!e.target.closest || !e.target.closest('.chart')) hideTip(); }, { passive: true });
+  window.addEventListener('scroll', () => hideTip(), { passive: true });
+  const fit = (label, px) => { const max = Math.max(3, Math.floor(px / 6.4)); return label.length > max ? label.slice(0, max - 1) + '…' : label; };
   let rt;
   window.addEventListener('resize', () => {
     clearTimeout(rt);
@@ -63,7 +70,7 @@
       o.values.forEach((v, i) => {
         const x = m.l + step * i + (step - bw) / 2, bh = (ih * v) / max, y = m.t + ih - bh;
         const p = el('path', { d: barPath(x, y, bw, Math.max(bh, 0.5), 4), style: `fill:${(o.colors && o.colors[i]) || o.color || 'var(--brand)'}` }, svg);
-        if (i % every === 0) { const t = el('text', { x: x + bw / 2, y: H - 8, 'text-anchor': 'middle', class: 'axis' }, svg); t.textContent = o.labels[i]; }
+        if (i % every === 0) { const t = el('text', { x: x + bw / 2, y: H - 8, 'text-anchor': 'middle', class: 'axis' }, svg); t.textContent = fit(String(o.labels[i]), step * every - 4); }
         const hit = el('rect', { x: m.l + step * i, y: m.t, width: step, height: ih, fill: 'transparent' }, svg);
         const on = (ev) => { p.style.opacity = 0.8; const r = hit.getBoundingClientRect(); showTip(r.left + r.width / 2, host.getBoundingClientRect().top + y, `<div>${o.labels[i]}</div><b>${fmt(v)}</b>`); };
         hit.addEventListener('mousemove', on); hit.addEventListener('touchstart', on, { passive: true });

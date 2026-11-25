@@ -671,3 +671,7 @@ html, body { overflow-x: hidden; }
   .kpi .val { font-size: 20px; }
   .highlights, .stat-row { grid-template-columns: 1fr 1fr; gap: 8px; }
 }
+
+/* fixes from device screenshots */
+@media (max-width: 899px) { .setup-nav { flex-direction: row; } .setup-nav a { flex: none; } }
+html[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
