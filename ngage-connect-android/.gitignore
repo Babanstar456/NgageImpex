@@ -1,5 +1,0 @@
-node_modules/
-# Never commit the signing key or its base64 copy
-*.jks
-*.keystore
-keystore-base64.txt
